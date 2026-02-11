@@ -1,0 +1,100 @@
+import { describe, it, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { initDb, getDb, createProject, getProject, listProjects, updateProject, createTask, getTask, listTasks, updateTask, reorderTask } from "../db/index.js";
+
+describe("mission-control DAL", () => {
+  before(() => {
+    initDb(":memory:");
+  });
+
+  after(() => {
+    getDb().close();
+  });
+
+  let projectId: string;
+
+  describe("projects", () => {
+    it("creates a project", () => {
+      const p = createProject({ name: "Test Project", description: "A test", tech_stack: "TS" });
+      assert.ok(p.id);
+      assert.equal(p.name, "Test Project");
+      projectId = p.id;
+    });
+
+    it("gets a project by id", () => {
+      const p = getProject(projectId);
+      assert.ok(p);
+      assert.equal(p.name, "Test Project");
+    });
+
+    it("lists projects", () => {
+      const list = listProjects();
+      assert.ok(list.length >= 1);
+    });
+
+    it("updates a project", () => {
+      const p = updateProject(projectId, { name: "Updated Project" });
+      assert.ok(p);
+      assert.equal(p.name, "Updated Project");
+    });
+
+    it("returns undefined for missing project", () => {
+      assert.equal(getProject("nonexistent"), undefined);
+    });
+  });
+
+  describe("tasks", () => {
+    it("creates tasks with auto sort_order", () => {
+      const t1 = createTask({ project_id: projectId, title: "Task A", type: "feature" });
+      const t2 = createTask({ project_id: projectId, title: "Task B", type: "bugfix" });
+      const t3 = createTask({ project_id: projectId, title: "Task C", type: "security-audit" });
+      assert.equal(t1.sort_order, 0);
+      assert.equal(t2.sort_order, 1);
+      assert.equal(t3.sort_order, 2);
+    });
+
+    it("gets a task by id", () => {
+      const tasks = listTasks(projectId);
+      const t = getTask(tasks[0].id);
+      assert.ok(t);
+      assert.equal(t.title, "Task A");
+    });
+
+    it("lists tasks by project", () => {
+      const tasks = listTasks(projectId);
+      assert.equal(tasks.length, 3);
+    });
+
+    it("lists tasks filtered by status", () => {
+      const tasks = listTasks(projectId, "in_definition");
+      assert.equal(tasks.length, 3);
+      const ready = listTasks(projectId, "ready_to_roll");
+      assert.equal(ready.length, 0);
+    });
+
+    it("updates a task", () => {
+      const tasks = listTasks(projectId);
+      const updated = updateTask(tasks[0].id, { status: "ready_to_roll" });
+      assert.ok(updated);
+      assert.equal(updated.status, "ready_to_roll");
+    });
+
+    it("reorders tasks correctly", () => {
+      const tasks = listTasks(projectId);
+      // Move last task (sort_order=2) to position 0
+      const lastTask = tasks.find((t) => t.sort_order === 2)!;
+      reorderTask(lastTask.id, 0);
+
+      const reordered = listTasks(projectId);
+      const moved = reordered.find((t) => t.id === lastTask.id)!;
+      assert.equal(moved.sort_order, 0);
+      // Others should have shifted
+      const others = reordered.filter((t) => t.id !== lastTask.id).sort((a, b) => a.sort_order - b.sort_order);
+      assert.ok(others[0].sort_order >= 1);
+    });
+
+    it("returns undefined for missing task", () => {
+      assert.equal(getTask("nonexistent"), undefined);
+    });
+  });
+});
