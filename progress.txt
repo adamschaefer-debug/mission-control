@@ -1,0 +1,18 @@
+# Mission Control Progress
+
+## Completed Stories
+
+### story-1: Initialize TypeScript project scaffold
+- package.json with type:module, name mission-control
+- tsconfig.json targeting ES2022 with Node16 module resolution, outputting to dist/
+- src/ directory with index.ts entry point, src/db/ for data access, src/test/ for tests
+- npm install, npm run build, npm test all succeed
+- 12 tests passing (projects CRUD + tasks CRUD + reorder)
+
+## Codebase Patterns
+- ESM throughout (type:module, .js extensions in imports)
+- Node16 module resolution
+- Node built-in test runner (node --test)
+- Tests compile to dist/test/ and run from there
+- better-sqlite3 for SQLite, uuid for ID generation
+- DAL exports from src/db/index.ts, re-exported from src/index.ts
