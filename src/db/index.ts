@@ -1,0 +1,171 @@
+import Database from "better-sqlite3";
+import { v4 as uuidv4 } from "uuid";
+import { applySchema } from "./schema.js";
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string | null;
+  repo_url: string | null;
+  tech_stack: string | null;
+  conventions: string | null;
+  goals: string | null;
+  vision: string | null;
+  mission: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Task {
+  id: string;
+  project_id: string;
+  title: string;
+  description: string | null;
+  type: "feature" | "bugfix" | "security-audit";
+  status: "in_definition" | "ready_to_roll";
+  sort_order: number;
+  antfarm_run_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+let db: Database.Database;
+
+export function initDb(path = ":memory:"): Database.Database {
+  db = new Database(path);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+  applySchema(db);
+  return db;
+}
+
+export function getDb(): Database.Database {
+  if (!db) throw new Error("Database not initialized. Call initDb() first.");
+  return db;
+}
+
+// ── Projects ──
+
+export function createProject(data: Partial<Omit<Project, "id" | "created_at" | "updated_at">> & { name: string }): Project {
+  const id = uuidv4();
+  const d = getDb();
+  d.prepare(`
+    INSERT INTO projects (id, name, description, repo_url, tech_stack, conventions, goals, vision, mission)
+    VALUES (@id, @name, @description, @repo_url, @tech_stack, @conventions, @goals, @vision, @mission)
+  `).run({
+    id,
+    name: data.name,
+    description: data.description ?? null,
+    repo_url: data.repo_url ?? null,
+    tech_stack: data.tech_stack ?? null,
+    conventions: data.conventions ?? null,
+    goals: data.goals ?? null,
+    vision: data.vision ?? null,
+    mission: data.mission ?? null,
+  });
+  return getProject(id)!;
+}
+
+export function getProject(id: string): Project | undefined {
+  return getDb().prepare("SELECT * FROM projects WHERE id = ?").get(id) as Project | undefined;
+}
+
+export function listProjects(): Project[] {
+  return getDb().prepare("SELECT * FROM projects ORDER BY created_at DESC").all() as Project[];
+}
+
+export function updateProject(id: string, data: Partial<Omit<Project, "id" | "created_at" | "updated_at">>): Project | undefined {
+  const d = getDb();
+  const existing = getProject(id);
+  if (!existing) return undefined;
+
+  const fields = Object.keys(data).filter((k) => data[k as keyof typeof data] !== undefined);
+  if (fields.length === 0) return existing;
+
+  const sets = fields.map((f) => `${f} = @${f}`).join(", ");
+  d.prepare(`UPDATE projects SET ${sets}, updated_at = datetime('now') WHERE id = @id`).run({ ...data, id });
+  return getProject(id);
+}
+
+// ── Tasks ──
+
+export function createTask(data: Partial<Omit<Task, "id" | "created_at" | "updated_at">> & { project_id: string; title: string; type: Task["type"] }): Task {
+  const id = uuidv4();
+  const d = getDb();
+
+  // Default sort_order to max+1 for the project
+  let sortOrder = data.sort_order;
+  if (sortOrder === undefined) {
+    const row = d.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM tasks WHERE project_id = ?").get(data.project_id) as { next: number };
+    sortOrder = row.next;
+  }
+
+  d.prepare(`
+    INSERT INTO tasks (id, project_id, title, description, type, status, sort_order, antfarm_run_id)
+    VALUES (@id, @project_id, @title, @description, @type, @status, @sort_order, @antfarm_run_id)
+  `).run({
+    id,
+    project_id: data.project_id,
+    title: data.title,
+    description: data.description ?? null,
+    type: data.type,
+    status: data.status ?? "in_definition",
+    sort_order: sortOrder,
+    antfarm_run_id: data.antfarm_run_id ?? null,
+  });
+  return getTask(id)!;
+}
+
+export function getTask(id: string): Task | undefined {
+  return getDb().prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Task | undefined;
+}
+
+export function listTasks(projectId: string, status?: Task["status"]): Task[] {
+  const d = getDb();
+  if (status) {
+    return d.prepare("SELECT * FROM tasks WHERE project_id = ? AND status = ? ORDER BY sort_order").all(projectId, status) as Task[];
+  }
+  return d.prepare("SELECT * FROM tasks WHERE project_id = ? ORDER BY sort_order").all(projectId) as Task[];
+}
+
+export function updateTask(id: string, data: Partial<Omit<Task, "id" | "created_at" | "updated_at">>): Task | undefined {
+  const d = getDb();
+  const existing = getTask(id);
+  if (!existing) return undefined;
+
+  const fields = Object.keys(data).filter((k) => data[k as keyof typeof data] !== undefined);
+  if (fields.length === 0) return existing;
+
+  const sets = fields.map((f) => `${f} = @${f}`).join(", ");
+  d.prepare(`UPDATE tasks SET ${sets}, updated_at = datetime('now') WHERE id = @id`).run({ ...data, id });
+  return getTask(id);
+}
+
+export function reorderTask(id: string, newPosition: number): Task | undefined {
+  const d = getDb();
+  const task = getTask(id);
+  if (!task) return undefined;
+
+  const oldPosition = task.sort_order;
+  if (oldPosition === newPosition) return task;
+
+  const txn = d.transaction(() => {
+    if (newPosition < oldPosition) {
+      // Moving up: shift items in [newPosition, oldPosition) down by 1
+      d.prepare(`
+        UPDATE tasks SET sort_order = sort_order + 1, updated_at = datetime('now')
+        WHERE project_id = ? AND sort_order >= ? AND sort_order < ? AND id != ?
+      `).run(task.project_id, newPosition, oldPosition, id);
+    } else {
+      // Moving down: shift items in (oldPosition, newPosition] up by 1
+      d.prepare(`
+        UPDATE tasks SET sort_order = sort_order - 1, updated_at = datetime('now')
+        WHERE project_id = ? AND sort_order > ? AND sort_order <= ? AND id != ?
+      `).run(task.project_id, oldPosition, newPosition, id);
+    }
+    d.prepare(`UPDATE tasks SET sort_order = ?, updated_at = datetime('now') WHERE id = ?`).run(newPosition, id);
+  });
+  txn();
+
+  return getTask(id);
+}
