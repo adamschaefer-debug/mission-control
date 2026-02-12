@@ -48,6 +48,34 @@ function renderMissionList(items) {
     .join("\n");
 }
 
+function formatTimestamp(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "Unknown timestamp";
+  }
+  return date.toLocaleString();
+}
+
+function renderCaptainLogList(logs) {
+  if (!logs.length) {
+    return `<li class="mission-card">No captain logs for this context yet.</li>`;
+  }
+
+  return logs
+    .map((log) => {
+      const scope = log.mission_id ? `Mission ${escapeHtml(log.mission_id)}` : "All Missions";
+      return `
+<li class="mission-card" data-log-id="${escapeHtml(log.id)}">
+  <div class="mission-card__row">
+    <strong>${escapeHtml(scope)}</strong>
+    <span class="badge">${escapeHtml(formatTimestamp(log.created_at))}</span>
+  </div>
+  <p class="mission-card__description">${escapeHtml(log.entry)}</p>
+</li>`;
+    })
+    .join("\n");
+}
+
 function readMissionForm(refs) {
   return {
     id: refs.missionId.value.trim() || null,
@@ -78,17 +106,47 @@ function setMessage(el, text) {
   el.hidden = !text;
 }
 
+function syncLogMissionOptions(refs, missions, selectedMissionId) {
+  const options = [
+    '<option value="">All missions</option>',
+    ...missions.map((mission) => `<option value="${escapeHtml(mission.id)}">${escapeHtml(mission.title)}</option>`),
+  ];
+  refs.logMission.innerHTML = options.join("\n");
+  refs.logMission.value = selectedMissionId || "";
+}
+
 export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
-  const state = { missions: [] };
+  const state = { missions: [], logs: [] };
+
+  async function refreshLogs() {
+    refs.logLoading.hidden = false;
+    setMessage(refs.logError, "");
+
+    try {
+      const missionId = refs.logMission.value.trim();
+      const query = missionId ? `?missionId=${encodeURIComponent(missionId)}` : "";
+      const payload = await requestJson(fetchImpl, `/api/logs${query}`);
+      state.logs = payload.logs || [];
+      refs.logList.innerHTML = renderCaptainLogList(state.logs);
+      refs.status.textContent = `Loaded ${state.logs.length} captain log${state.logs.length === 1 ? "" : "s"}.`;
+    } catch (error) {
+      setMessage(refs.logError, error.message || "Failed to load captain logs.");
+      refs.status.textContent = "Captain log uplink error.";
+    } finally {
+      refs.logLoading.hidden = true;
+    }
+  }
 
   async function refreshMissions() {
     refs.listLoading.hidden = false;
     setMessage(refs.listError, "");
 
     try {
+      const selectedMissionId = refs.logMission.value.trim() || "";
       const payload = await requestJson(fetchImpl, "/api/missions");
       state.missions = payload.missions || [];
       refs.list.innerHTML = renderMissionList(state.missions);
+      syncLogMissionOptions(refs, state.missions, selectedMissionId);
       refs.status.textContent = `Loaded ${state.missions.length} mission${state.missions.length === 1 ? "" : "s"}.`;
     } catch (error) {
       setMessage(refs.listError, error.message || "Failed to load missions");
@@ -162,11 +220,40 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
 
       resetMissionForm(refs);
       await refreshMissions();
+      await refreshLogs();
     } catch (error) {
       setMessage(refs.formError, error.message || "Failed to save mission.");
       refs.status.textContent = "Mission save failed.";
     } finally {
       setBusy(refs, false);
+    }
+  }
+
+  async function saveCaptainLog() {
+    const entry = refs.logEntry.value.trim();
+    const missionId = refs.logMission.value.trim() || null;
+    setMessage(refs.logError, "");
+
+    if (!entry) {
+      setMessage(refs.logError, "Log entry is required.");
+      return;
+    }
+
+    refs.logSubmit.disabled = true;
+
+    try {
+      await requestJson(fetchImpl, "/api/logs", {
+        method: "POST",
+        body: JSON.stringify({ entry, mission_id: missionId }),
+      });
+      refs.logEntry.value = "";
+      refs.status.textContent = "Captain log entry recorded.";
+      await refreshLogs();
+    } catch (error) {
+      setMessage(refs.logError, error.message || "Failed to record captain log.");
+      refs.status.textContent = "Captain log write failed.";
+    } finally {
+      refs.logSubmit.disabled = false;
     }
   }
 
@@ -198,6 +285,15 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
         editMission(missionId);
       }
     });
+
+    refs.logForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveCaptainLog();
+    });
+
+    refs.logMission.addEventListener("change", () => {
+      void refreshLogs();
+    });
   }
 
   return {
@@ -205,9 +301,12 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
       resetMissionForm(refs);
       bind();
       await refreshMissions();
+      await refreshLogs();
     },
     refreshMissions,
+    refreshLogs,
     saveMission,
+    saveCaptainLog,
     editMission,
     _state: state,
   };
@@ -229,6 +328,13 @@ function domRefs(doc) {
     listLoading: doc.querySelector("#list-loading"),
     listError: doc.querySelector("#list-error"),
     list: doc.querySelector("#mission-list"),
+    logForm: doc.querySelector("#log-form"),
+    logEntry: doc.querySelector("#log-entry"),
+    logMission: doc.querySelector("#log-mission"),
+    logSubmit: doc.querySelector("#log-submit"),
+    logError: doc.querySelector("#log-error"),
+    logLoading: doc.querySelector("#log-loading"),
+    logList: doc.querySelector("#log-list"),
   };
 }
 
@@ -253,6 +359,13 @@ function bootstrapInBrowser() {
     refs.listLoading,
     refs.listError,
     refs.list,
+    refs.logForm,
+    refs.logEntry,
+    refs.logMission,
+    refs.logSubmit,
+    refs.logError,
+    refs.logLoading,
+    refs.logList,
   ];
 
   if (required.some((item) => !item)) {
@@ -275,6 +388,13 @@ function bootstrapInBrowser() {
       listLoading: refs.listLoading,
       listError: refs.listError,
       list: refs.list,
+      logForm: refs.logForm,
+      logEntry: refs.logEntry,
+      logMission: refs.logMission,
+      logSubmit: refs.logSubmit,
+      logError: refs.logError,
+      logLoading: refs.logLoading,
+      logList: refs.logList,
     },
   });
 

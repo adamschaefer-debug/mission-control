@@ -65,6 +65,31 @@
         <p id="list-error" class="error" role="alert" hidden></p>
         <ul id="mission-list" class="mission-list" aria-live="polite"></ul>
       </section>
+
+      <section class="panel">
+        <h2>Captain Log</h2>
+        <form id="log-form" class="mission-form">
+          <label>
+            <span>Mission Context</span>
+            <select id="log-mission" name="mission">
+              <option value="">All missions</option>
+            </select>
+          </label>
+
+          <label>
+            <span>Log Entry</span>
+            <textarea id="log-entry" name="entry" rows="3" maxlength="2000" required></textarea>
+          </label>
+
+          <div class="mission-form__actions">
+            <button id="log-submit" type="submit">Add Log Entry</button>
+          </div>
+          <p id="log-error" class="error" role="alert" hidden></p>
+        </form>
+
+        <p id="log-loading" hidden>Loading captain logs…</p>
+        <ul id="log-list" class="mission-list" aria-live="polite"></ul>
+      </section>
     </main>
     <script type="module" src="/app.js"></script>
   </body>

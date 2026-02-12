@@ -55,6 +55,13 @@ function createRefs() {
     listLoading: new FakeElement(),
     listError: new FakeElement(),
     list: new FakeElement(),
+    logForm: new FakeElement(),
+    logEntry: new FakeElement(),
+    logMission: new FakeElement(),
+    logSubmit: new FakeElement(),
+    logError: new FakeElement(),
+    logLoading: new FakeElement(),
+    logList: new FakeElement(),
   };
 }
 
@@ -119,7 +126,7 @@ test("mission board validates create and then posts mission", async () => {
   const postCall = calls.find((call) => call.path === "/api/missions" && call.method === "POST");
   assert.ok(postCall, "expected mission create API call");
   assert.match(postCall?.body ?? "", /"title":"New Mission"/);
-  assert.match(refs.status.textContent, /Loaded 1 mission/);
+  assert.match(refs.list.innerHTML, /New Mission/);
 });
 
 test("mission board edit flow patches mission and refreshes list", async () => {
@@ -167,7 +174,11 @@ test("mission board shows recoverable load error", async () => {
   const { createMissionBoardApp } = await loadAppModule();
   const app = createMissionBoardApp({
     refs,
-    fetchImpl: async () => {
+    fetchImpl: async (requestPath: string) => {
+      if (requestPath.startsWith("/api/logs")) {
+        return { ok: true, json: async () => ({ logs: [] }) };
+      }
+
       attempt += 1;
       if (attempt === 1) {
         return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
@@ -183,4 +194,96 @@ test("mission board shows recoverable load error", async () => {
   await app.refreshMissions();
   assert.equal(refs.listError.hidden, true);
   assert.match(refs.status.textContent, /Loaded 0 missions/);
+});
+
+test("captain log panel posts entries and renders mission scoped history", async () => {
+  const refs = createRefs();
+  refs.logMission.value = "m1";
+
+  const calls: Array<{ path: string; method: string; body?: string }> = [];
+
+  const { createMissionBoardApp } = await loadAppModule();
+  const app = createMissionBoardApp({
+    refs,
+    fetchImpl: async (requestPath: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({
+        path: requestPath,
+        method,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+
+      if (requestPath === "/api/missions") {
+        return {
+          ok: true,
+          json: async () => ({ missions: [{ id: "m1", title: "Alpha", description: null, priority: "high", status: "planned" }] }),
+        };
+      }
+
+      if (requestPath === "/api/logs" && method === "POST") {
+        return { ok: true, json: async () => ({ log: { id: "l3" } }) };
+      }
+
+      if (requestPath === "/api/logs" || requestPath === "/api/logs?missionId=m1") {
+        return {
+          ok: true,
+          json: async () => ({
+            logs: [
+              { id: "l2", mission_id: "m1", entry: "Second", created_at: "2026-02-11T22:00:00.000Z" },
+              { id: "l1", mission_id: "m1", entry: "First", created_at: "2026-02-11T21:00:00.000Z" },
+            ],
+          }),
+        };
+      }
+
+      return { ok: true, json: async () => ({ logs: [] }) };
+    },
+  });
+
+  await app.start();
+  refs.logEntry.value = "Warp jump complete";
+
+  await app.saveCaptainLog();
+
+  const postCall = calls.find((call) => call.path === "/api/logs" && call.method === "POST");
+  assert.ok(postCall, "expected captain log create API call");
+  assert.match(postCall?.body ?? "", /"entry":"Warp jump complete"/);
+  assert.match(postCall?.body ?? "", /"mission_id":"m1"/);
+  assert.match(refs.logList.innerHTML, /Second/);
+  assert.match(refs.logList.innerHTML, /First/);
+  assert.ok(refs.logList.innerHTML.indexOf("Second") < refs.logList.innerHTML.indexOf("First"));
+});
+
+test("captain log panel shows validation and API errors", async () => {
+  const refs = createRefs();
+
+  const { createMissionBoardApp } = await loadAppModule();
+  const app = createMissionBoardApp({
+    refs,
+    fetchImpl: async (requestPath: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (requestPath === "/api/missions") {
+        return { ok: true, json: async () => ({ missions: [] }) };
+      }
+      if (requestPath === "/api/logs" && method === "POST") {
+        return { ok: false, status: 400, json: async () => ({ error: "entry is required" }) };
+      }
+      return { ok: true, json: async () => ({ logs: [] }) };
+    },
+  });
+
+  await app.start();
+
+  await app.saveCaptainLog();
+  assert.equal(refs.logError.hidden, false);
+  assert.match(refs.logError.textContent, /Log entry is required/);
+
+  refs.logEntry.value = "   ";
+  await app.saveCaptainLog();
+  assert.match(refs.logError.textContent, /Log entry is required/);
+
+  refs.logEntry.value = "Attempted write";
+  await app.saveCaptainLog();
+  assert.match(refs.logError.textContent, /entry is required/);
+  assert.match(refs.status.textContent, /Captain log write failed/);
 });

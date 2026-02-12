@@ -191,3 +191,26 @@
 ## Codebase Patterns
 - Browser app isolation pattern: keep SPA behavior in a single module (`public/app.js`) with an exported app factory (`createMissionBoardApp`) + thin browser bootstrap; this enables headless UI behavior tests without adding DOM test frameworks.
 - Mission UI resilience pattern: every mission write operation (create/edit) immediately re-fetches `/api/missions` to render canonical persisted state rather than relying on optimistic local mutation.
+
+### story MC-05: Implement Captain Log panel UI
+- Added a new Captain Log panel to `public/index.html` with:
+  - mission-context selector
+  - timestamped log entry form
+  - live log history list
+  - loading/error states for resilient UX
+- Extended `public/app.js` to wire captain log UI behavior to API:
+  - `POST /api/logs` for creating new entries
+  - `GET /api/logs` and `GET /api/logs?missionId=...` for history retrieval
+  - mission-aware log filtering with context selector updates
+  - reverse-chronological history rendering with deterministic order preserved from API
+  - robust form validation + API error handling with user-facing status updates
+- Kept Mission Board behaviors intact while integrating log workflow into shared app state
+- Added UI tests in `src/test/ui.test.ts` for:
+  - captain log create flow and API payload assertions
+  - mission-scoped history rendering in reverse chronological order
+  - validation and API error handling behavior
+- Validation: `npm run build` and `npm test` pass (48/48 tests)
+
+## Codebase Patterns
+- Mission-context filter pattern: reuse mission list API state to hydrate selector options in related panels (like captain logs), then fetch scoped data with query params (`?missionId=...`) for context-aware views without duplicating mission fetch logic.
+- Shared status channel pattern: when multiple UI panels can perform async actions, keep each panel's own loading/error affordances while publishing concise operation outcomes to a single global status region.
