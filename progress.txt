@@ -9,6 +9,19 @@
 - npm install, npm run build, npm test all succeed
 - 12 tests passing (projects CRUD + tasks CRUD + reorder)
 
+### story-1: Define SQLite schema for missions, captain logs, checklist items, and mission runs
+- Extended `src/db/schema.ts` with mission-control tables:
+  - `missions` (priority/status CHECK constraints + timestamps)
+  - `captain_logs` (optional mission FK, ON DELETE SET NULL)
+  - `checklist_items` (mission FK, completion CHECK constraint, ordering)
+  - `mission_runs` (mission FK, state transition fields, timestamps)
+- Added supporting indexes for common lookups on mission state, logs, checklist ordering, and run history
+- Added schema tests for:
+  - New table/column creation
+  - Mission-related FK integrity
+  - CHECK constraint enforcement for mission priority/status
+  - Idempotent schema application
+
 ## Codebase Patterns
 - ESM throughout (type:module, .js extensions in imports)
 - Node16 module resolution
@@ -16,3 +29,4 @@
 - Tests compile to dist/test/ and run from there
 - better-sqlite3 for SQLite, uuid for ID generation
 - DAL exports from src/db/index.ts, re-exported from src/index.ts
+- Schema evolution pattern: additive `CREATE TABLE/INDEX IF NOT EXISTS` with explicit CHECK constraints and FK rules
