@@ -29,6 +29,16 @@ export interface Task {
   updated_at: string;
 }
 
+export interface Mission {
+  id: string;
+  title: string;
+  description: string | null;
+  priority: "low" | "medium" | "high" | "critical";
+  status: "planned" | "active" | "blocked" | "completed" | "aborted";
+  created_at: string;
+  updated_at: string;
+}
+
 let db: Database.Database;
 
 export function initDb(path = ":memory:"): Database.Database {
@@ -168,4 +178,61 @@ export function reorderTask(id: string, newPosition: number): Task | undefined {
   txn();
 
   return getTask(id);
+}
+
+// ── Missions ──
+
+export function createMission(data: Partial<Omit<Mission, "id" | "created_at" | "updated_at">> & { title: string }): Mission {
+  const id = uuidv4();
+  const d = getDb();
+  d.prepare(`
+    INSERT INTO missions (id, title, description, priority, status)
+    VALUES (@id, @title, @description, @priority, @status)
+  `).run({
+    id,
+    title: data.title,
+    description: data.description ?? null,
+    priority: data.priority ?? "medium",
+    status: data.status ?? "planned",
+  });
+  return getMission(id)!;
+}
+
+export function getMission(id: string): Mission | undefined {
+  return getDb().prepare("SELECT * FROM missions WHERE id = ?").get(id) as Mission | undefined;
+}
+
+export function listMissions(status?: Mission["status"]): Mission[] {
+  const d = getDb();
+  const sql = `
+    SELECT * FROM missions
+    ${status ? "WHERE status = ?" : ""}
+    ORDER BY
+      CASE priority
+        WHEN 'critical' THEN 0
+        WHEN 'high' THEN 1
+        WHEN 'medium' THEN 2
+        WHEN 'low' THEN 3
+      END,
+      created_at DESC,
+      id ASC
+  `;
+
+  if (status) {
+    return d.prepare(sql).all(status) as Mission[];
+  }
+  return d.prepare(sql).all() as Mission[];
+}
+
+export function updateMission(id: string, data: Partial<Omit<Mission, "id" | "created_at" | "updated_at">>): Mission | undefined {
+  const d = getDb();
+  const existing = getMission(id);
+  if (!existing) return undefined;
+
+  const fields = Object.keys(data).filter((k) => data[k as keyof typeof data] !== undefined);
+  if (fields.length === 0) return existing;
+
+  const sets = fields.map((f) => `${f} = @${f}`).join(", ");
+  d.prepare(`UPDATE missions SET ${sets}, updated_at = datetime('now') WHERE id = @id`).run({ ...data, id });
+  return getMission(id);
 }

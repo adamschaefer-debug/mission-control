@@ -22,6 +22,22 @@
   - CHECK constraint enforcement for mission priority/status
   - Idempotent schema application
 
+### story-2: Implement mission DAL for create/edit/list workflows
+- Added `Mission` type + mission repository methods in `src/db/index.ts`:
+  - `createMission` (title required; priority/status defaults supported)
+  - `getMission`
+  - `updateMission` (partial updates + `updated_at` refresh)
+  - `listMissions` (optional status filter)
+- Implemented deterministic mission ordering in list queries:
+  - Priority rank (`critical` → `high` → `medium` → `low`)
+  - Tie-breakers: `created_at DESC`, then `id ASC`
+- Re-exported mission DAL from `src/index.ts`
+- Added DAL tests for mission workflows in `src/test/db.test.ts`:
+  - create mission with title/priority/status
+  - edit and persist mission fields
+  - deterministic ordering and status-filtered listing
+- Validation: `npm run build` and `npm test` both pass (23/23 tests)
+
 ## Codebase Patterns
 - ESM throughout (type:module, .js extensions in imports)
 - Node16 module resolution
@@ -30,3 +46,4 @@
 - better-sqlite3 for SQLite, uuid for ID generation
 - DAL exports from src/db/index.ts, re-exported from src/index.ts
 - Schema evolution pattern: additive `CREATE TABLE/INDEX IF NOT EXISTS` with explicit CHECK constraints and FK rules
+- Deterministic DAL listing pattern: explicit business ordering + stable tie-breaker (`id ASC`) to avoid nondeterministic test/app behavior

@@ -1,6 +1,22 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { initDb, getDb, createProject, getProject, listProjects, updateProject, createTask, getTask, listTasks, updateTask, reorderTask } from "../db/index.js";
+import {
+  initDb,
+  getDb,
+  createProject,
+  getProject,
+  listProjects,
+  updateProject,
+  createTask,
+  getTask,
+  listTasks,
+  updateTask,
+  reorderTask,
+  createMission,
+  getMission,
+  listMissions,
+  updateMission,
+} from "../db/index.js";
 
 describe("mission-control DAL", () => {
   before(() => {
@@ -95,6 +111,53 @@ describe("mission-control DAL", () => {
 
     it("returns undefined for missing task", () => {
       assert.equal(getTask("nonexistent"), undefined);
+    });
+  });
+
+  describe("missions", () => {
+    it("creates missions with title, priority, and status", () => {
+      const mission = createMission({ title: "Launch Alpha", priority: "critical", status: "active" });
+      assert.ok(mission.id);
+      assert.equal(mission.title, "Launch Alpha");
+      assert.equal(mission.priority, "critical");
+      assert.equal(mission.status, "active");
+    });
+
+    it("edits mission fields and persists updates", () => {
+      const mission = createMission({ title: "Patch Navigation", priority: "high", status: "planned" });
+      const updated = updateMission(mission.id, { status: "blocked", priority: "medium", title: "Patch Nav v2" });
+      assert.ok(updated);
+      assert.equal(updated.status, "blocked");
+      assert.equal(updated.priority, "medium");
+      assert.equal(updated.title, "Patch Nav v2");
+
+      const reloaded = getMission(mission.id);
+      assert.ok(reloaded);
+      assert.equal(reloaded.status, "blocked");
+      assert.equal(reloaded.priority, "medium");
+      assert.equal(reloaded.title, "Patch Nav v2");
+    });
+
+    it("lists missions with deterministic ordering and status filtering", () => {
+      const low = createMission({ title: "Calibrate Sensors", priority: "low", status: "planned" });
+      const high = createMission({ title: "Refuel", priority: "high", status: "planned" });
+      const critical = createMission({ title: "Emergency Hull Check", priority: "critical", status: "blocked" });
+
+      const all = listMissions();
+      const criticalIdx = all.findIndex((m) => m.id === critical.id);
+      const highIdx = all.findIndex((m) => m.id === high.id);
+      const lowIdx = all.findIndex((m) => m.id === low.id);
+
+      assert.ok(criticalIdx >= 0);
+      assert.ok(highIdx >= 0);
+      assert.ok(lowIdx >= 0);
+      assert.ok(criticalIdx < highIdx);
+      assert.ok(highIdx < lowIdx);
+
+      const plannedOnly = listMissions("planned");
+      assert.ok(plannedOnly.every((m) => m.status === "planned"));
+      assert.ok(plannedOnly.some((m) => m.id === high.id));
+      assert.equal(plannedOnly.some((m) => m.id === critical.id), false);
     });
   });
 });
