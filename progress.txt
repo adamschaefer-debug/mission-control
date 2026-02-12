@@ -214,3 +214,19 @@
 ## Codebase Patterns
 - Mission-context filter pattern: reuse mission list API state to hydrate selector options in related panels (like captain logs), then fetch scoped data with query params (`?missionId=...`) for context-aware views without duplicating mission fetch logic.
 - Shared status channel pattern: when multiple UI panels can perform async actions, keep each panel's own loading/error affordances while publishing concise operation outcomes to a single global status region.
+- Shared mission-selector sync pattern: when multiple panels depend on mission context (logs + checklist), centralize option rehydration from `GET /api/missions` while preserving each panel’s currently selected mission so cross-panel refreshes do not reset user context.
+
+### story MC-06: Implement Launch Checklist UI with persistent toggles
+- Added a dedicated Launch Checklist panel to `public/index.html` with mission selector, item creation form, loading/error states, and checklist list rendering.
+- Extended `public/app.js` with checklist UI workflows:
+  - `GET /api/checklist?missionId=...` mission-scoped checklist retrieval
+  - `POST /api/checklist` checklist item creation
+  - `PATCH /api/checklist/:id/toggle` completion state toggling
+  - persisted mission context selector synced from mission list refreshes
+  - stable checklist display preserving API ordering and completion affordances across reloads
+- Integrated checklist refresh into mission lifecycle updates to keep panel state current after mission writes.
+- Added UI tests in `src/test/ui.test.ts` for:
+  - checklist create + toggle API wiring and persisted completion state behavior
+  - stable ordering assertions across refreshes
+  - validation and API error surfacing for checklist panel interactions
+- Validation: `npm run build` and `npm test` pass (50/50 tests)

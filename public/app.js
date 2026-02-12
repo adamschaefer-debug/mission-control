@@ -76,6 +76,38 @@ function renderCaptainLogList(logs) {
     .join("\n");
 }
 
+function isComplete(value) {
+  return value === true || value === 1;
+}
+
+function renderChecklistItems(items) {
+  if (!items.length) {
+    return `<li class="mission-card">No checklist items yet for this mission.</li>`;
+  }
+
+  return items
+    .map((item) => {
+      const complete = isComplete(item.is_complete);
+      return `
+<li class="mission-card" data-checklist-id="${escapeHtml(item.id)}">
+  <div class="mission-card__row">
+    <span class="mission-card__title">${complete ? "✅" : "⬜"} ${escapeHtml(item.label)}</span>
+    <span class="mission-card__meta">#${Number(item.sort_order ?? 0) + 1}</span>
+  </div>
+  <div class="mission-card__actions">
+    <button
+      type="button"
+      data-toggle-id="${escapeHtml(item.id)}"
+      data-is-complete="${complete ? "1" : "0"}"
+    >
+      ${complete ? "Mark Incomplete" : "Mark Complete"}
+    </button>
+  </div>
+</li>`;
+    })
+    .join("\n");
+}
+
 function readMissionForm(refs) {
   return {
     id: refs.missionId.value.trim() || null,
@@ -106,17 +138,17 @@ function setMessage(el, text) {
   el.hidden = !text;
 }
 
-function syncLogMissionOptions(refs, missions, selectedMissionId) {
+function syncMissionOptions(selectElement, missions, selectedMissionId, allLabel) {
   const options = [
-    '<option value="">All missions</option>',
+    `<option value="">${allLabel}</option>`,
     ...missions.map((mission) => `<option value="${escapeHtml(mission.id)}">${escapeHtml(mission.title)}</option>`),
   ];
-  refs.logMission.innerHTML = options.join("\n");
-  refs.logMission.value = selectedMissionId || "";
+  selectElement.innerHTML = options.join("\n");
+  selectElement.value = selectedMissionId || "";
 }
 
 export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
-  const state = { missions: [], logs: [] };
+  const state = { missions: [], logs: [], checklist: [] };
 
   async function refreshLogs() {
     refs.logLoading.hidden = false;
@@ -137,16 +169,43 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
     }
   }
 
+  async function refreshChecklist() {
+    refs.checklistLoading.hidden = false;
+    setMessage(refs.checklistError, "");
+
+    try {
+      const missionId = refs.checklistMission.value.trim();
+      if (!missionId) {
+        state.checklist = [];
+        refs.checklistList.innerHTML = '<li class="mission-card">Select a mission to view its launch checklist.</li>';
+        refs.status.textContent = "Select a mission to load checklist items.";
+        return;
+      }
+
+      const payload = await requestJson(fetchImpl, `/api/checklist?missionId=${encodeURIComponent(missionId)}`);
+      state.checklist = payload.checklist || [];
+      refs.checklistList.innerHTML = renderChecklistItems(state.checklist);
+      refs.status.textContent = `Loaded ${state.checklist.length} checklist item${state.checklist.length === 1 ? "" : "s"}.`;
+    } catch (error) {
+      setMessage(refs.checklistError, error.message || "Failed to load checklist.");
+      refs.status.textContent = "Checklist uplink error.";
+    } finally {
+      refs.checklistLoading.hidden = true;
+    }
+  }
+
   async function refreshMissions() {
     refs.listLoading.hidden = false;
     setMessage(refs.listError, "");
 
     try {
-      const selectedMissionId = refs.logMission.value.trim() || "";
+      const selectedLogMissionId = refs.logMission.value.trim() || "";
+      const selectedChecklistMissionId = refs.checklistMission.value.trim() || "";
       const payload = await requestJson(fetchImpl, "/api/missions");
       state.missions = payload.missions || [];
       refs.list.innerHTML = renderMissionList(state.missions);
-      syncLogMissionOptions(refs, state.missions, selectedMissionId);
+      syncMissionOptions(refs.logMission, state.missions, selectedLogMissionId, "All missions");
+      syncMissionOptions(refs.checklistMission, state.missions, selectedChecklistMissionId, "Select mission");
       refs.status.textContent = `Loaded ${state.missions.length} mission${state.missions.length === 1 ? "" : "s"}.`;
     } catch (error) {
       setMessage(refs.listError, error.message || "Failed to load missions");
@@ -221,6 +280,7 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
       resetMissionForm(refs);
       await refreshMissions();
       await refreshLogs();
+      await refreshChecklist();
     } catch (error) {
       setMessage(refs.formError, error.message || "Failed to save mission.");
       refs.status.textContent = "Mission save failed.";
@@ -254,6 +314,55 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
       refs.status.textContent = "Captain log write failed.";
     } finally {
       refs.logSubmit.disabled = false;
+    }
+  }
+
+  async function saveChecklistItem() {
+    const missionId = refs.checklistMission.value.trim();
+    const label = refs.checklistLabel.value.trim();
+    setMessage(refs.checklistError, "");
+
+    if (!missionId) {
+      setMessage(refs.checklistError, "Select a mission before adding checklist items.");
+      return;
+    }
+
+    if (!label) {
+      setMessage(refs.checklistError, "Checklist label is required.");
+      return;
+    }
+
+    refs.checklistSubmit.disabled = true;
+
+    try {
+      await requestJson(fetchImpl, "/api/checklist", {
+        method: "POST",
+        body: JSON.stringify({ mission_id: missionId, label }),
+      });
+      refs.checklistLabel.value = "";
+      refs.status.textContent = "Checklist item added.";
+      await refreshChecklist();
+    } catch (error) {
+      setMessage(refs.checklistError, error.message || "Failed to create checklist item.");
+      refs.status.textContent = "Checklist write failed.";
+    } finally {
+      refs.checklistSubmit.disabled = false;
+    }
+  }
+
+  async function toggleChecklistItem(id, currentComplete) {
+    setMessage(refs.checklistError, "");
+
+    try {
+      await requestJson(fetchImpl, `/api/checklist/${encodeURIComponent(id)}/toggle`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_complete: !currentComplete }),
+      });
+      refs.status.textContent = "Checklist updated.";
+      await refreshChecklist();
+    } catch (error) {
+      setMessage(refs.checklistError, error.message || "Failed to toggle checklist item.");
+      refs.status.textContent = "Checklist toggle failed.";
     }
   }
 
@@ -294,6 +403,35 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
     refs.logMission.addEventListener("change", () => {
       void refreshLogs();
     });
+
+    refs.checklistForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveChecklistItem();
+    });
+
+    refs.checklistMission.addEventListener("change", () => {
+      void refreshChecklist();
+    });
+
+    refs.checklistList.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        return;
+      }
+
+      const button = target.closest("button[data-toggle-id]");
+      if (!button) {
+        return;
+      }
+
+      const checklistId = button.getAttribute("data-toggle-id");
+      if (!checklistId) {
+        return;
+      }
+
+      const currentComplete = button.getAttribute("data-is-complete") === "1";
+      void toggleChecklistItem(checklistId, currentComplete);
+    });
   }
 
   return {
@@ -302,11 +440,15 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
       bind();
       await refreshMissions();
       await refreshLogs();
+      await refreshChecklist();
     },
     refreshMissions,
     refreshLogs,
+    refreshChecklist,
     saveMission,
     saveCaptainLog,
+    saveChecklistItem,
+    toggleChecklistItem,
     editMission,
     _state: state,
   };
@@ -335,6 +477,13 @@ function domRefs(doc) {
     logError: doc.querySelector("#log-error"),
     logLoading: doc.querySelector("#log-loading"),
     logList: doc.querySelector("#log-list"),
+    checklistForm: doc.querySelector("#checklist-form"),
+    checklistMission: doc.querySelector("#checklist-mission"),
+    checklistLabel: doc.querySelector("#checklist-label"),
+    checklistSubmit: doc.querySelector("#checklist-submit"),
+    checklistError: doc.querySelector("#checklist-error"),
+    checklistLoading: doc.querySelector("#checklist-loading"),
+    checklistList: doc.querySelector("#checklist-list"),
   };
 }
 
@@ -366,6 +515,13 @@ function bootstrapInBrowser() {
     refs.logError,
     refs.logLoading,
     refs.logList,
+    refs.checklistForm,
+    refs.checklistMission,
+    refs.checklistLabel,
+    refs.checklistSubmit,
+    refs.checklistError,
+    refs.checklistLoading,
+    refs.checklistList,
   ];
 
   if (required.some((item) => !item)) {
@@ -395,6 +551,13 @@ function bootstrapInBrowser() {
       logError: refs.logError,
       logLoading: refs.logLoading,
       logList: refs.logList,
+      checklistForm: refs.checklistForm,
+      checklistMission: refs.checklistMission,
+      checklistLabel: refs.checklistLabel,
+      checklistSubmit: refs.checklistSubmit,
+      checklistError: refs.checklistError,
+      checklistLoading: refs.checklistLoading,
+      checklistList: refs.checklistList,
     },
   });
 

@@ -62,6 +62,13 @@ function createRefs() {
     logError: new FakeElement(),
     logLoading: new FakeElement(),
     logList: new FakeElement(),
+    checklistForm: new FakeElement(),
+    checklistMission: new FakeElement(),
+    checklistLabel: new FakeElement(),
+    checklistSubmit: new FakeElement(),
+    checklistError: new FakeElement(),
+    checklistLoading: new FakeElement(),
+    checklistList: new FakeElement(),
   };
 }
 
@@ -268,6 +275,9 @@ test("captain log panel shows validation and API errors", async () => {
       if (requestPath === "/api/logs" && method === "POST") {
         return { ok: false, status: 400, json: async () => ({ error: "entry is required" }) };
       }
+      if (requestPath.startsWith("/api/checklist")) {
+        return { ok: true, json: async () => ({ checklist: [] }) };
+      }
       return { ok: true, json: async () => ({ logs: [] }) };
     },
   });
@@ -286,4 +296,111 @@ test("captain log panel shows validation and API errors", async () => {
   await app.saveCaptainLog();
   assert.match(refs.logError.textContent, /entry is required/);
   assert.match(refs.status.textContent, /Captain log write failed/);
+});
+
+test("launch checklist panel creates and toggles items with stable ordering", async () => {
+  const refs = createRefs();
+  const calls: Array<{ path: string; method: string; body?: string }> = [];
+
+  let checklist = [
+    { id: "c1", mission_id: "m1", label: "Fuel valves", sort_order: 0, is_complete: 0 },
+    { id: "c2", mission_id: "m1", label: "Comms check", sort_order: 1, is_complete: 1 },
+  ];
+
+  const { createMissionBoardApp } = await loadAppModule();
+  const app = createMissionBoardApp({
+    refs,
+    fetchImpl: async (requestPath: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ path: requestPath, method, body: typeof init?.body === "string" ? init.body : undefined });
+
+      if (requestPath === "/api/missions") {
+        return { ok: true, json: async () => ({ missions: [{ id: "m1", title: "Alpha", description: null, priority: "high", status: "planned" }] }) };
+      }
+
+      if (requestPath === "/api/checklist" && method === "POST") {
+        checklist = [...checklist, { id: "c3", mission_id: "m1", label: "Seal hatch", sort_order: 2, is_complete: 0 }];
+        return { ok: true, json: async () => ({ checklist_item: checklist[2] }) };
+      }
+
+      if (requestPath === "/api/checklist/c1/toggle" && method === "PATCH") {
+        checklist = checklist.map((item) => (item.id === "c1" ? { ...item, is_complete: 1 } : item));
+        return { ok: true, json: async () => ({ checklist_item: checklist[0] }) };
+      }
+
+      if (requestPath === "/api/checklist?missionId=m1") {
+        return { ok: true, json: async () => ({ checklist }) };
+      }
+
+      if (requestPath.startsWith("/api/logs")) {
+        return { ok: true, json: async () => ({ logs: [] }) };
+      }
+
+      return { ok: true, json: async () => ({ checklist: [] }) };
+    },
+  });
+
+  await app.start();
+  refs.checklistMission.value = "m1";
+  await app.refreshChecklist();
+
+  refs.checklistLabel.value = "Seal hatch";
+  await app.saveChecklistItem();
+
+  const checklistCreate = calls.find((call) => call.path === "/api/checklist" && call.method === "POST");
+  assert.ok(checklistCreate, "expected checklist create API call");
+  assert.match(checklistCreate?.body ?? "", /"mission_id":"m1"/);
+  assert.match(checklistCreate?.body ?? "", /"label":"Seal hatch"/);
+
+  await app.toggleChecklistItem("c1", false);
+
+  const checklistToggle = calls.find((call) => call.path === "/api/checklist/c1/toggle" && call.method === "PATCH");
+  assert.ok(checklistToggle, "expected checklist toggle API call");
+  assert.match(checklistToggle?.body ?? "", /"is_complete":true/);
+
+  assert.match(refs.checklistList.innerHTML, /Fuel valves/);
+  assert.match(refs.checklistList.innerHTML, /Comms check/);
+  assert.match(refs.checklistList.innerHTML, /Seal hatch/);
+  assert.ok(refs.checklistList.innerHTML.indexOf("Fuel valves") < refs.checklistList.innerHTML.indexOf("Comms check"));
+  assert.ok(refs.checklistList.innerHTML.indexOf("Comms check") < refs.checklistList.innerHTML.indexOf("Seal hatch"));
+  assert.match(refs.checklistList.innerHTML, /Mark Incomplete/);
+});
+
+test("launch checklist panel validates required fields and surfaces API errors", async () => {
+  const refs = createRefs();
+
+  const { createMissionBoardApp } = await loadAppModule();
+  const app = createMissionBoardApp({
+    refs,
+    fetchImpl: async (requestPath: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (requestPath === "/api/missions") {
+        return { ok: true, json: async () => ({ missions: [{ id: "m1", title: "Alpha", description: null, priority: "high", status: "planned" }] }) };
+      }
+      if (requestPath === "/api/checklist" && method === "POST") {
+        return { ok: false, status: 400, json: async () => ({ error: "label is required" }) };
+      }
+      if (requestPath.startsWith("/api/checklist")) {
+        return { ok: true, json: async () => ({ checklist: [] }) };
+      }
+      if (requestPath.startsWith("/api/logs")) {
+        return { ok: true, json: async () => ({ logs: [] }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+
+  await app.start();
+
+  await app.saveChecklistItem();
+  assert.match(refs.checklistError.textContent, /Select a mission/);
+
+  refs.checklistMission.value = "m1";
+  await app.saveChecklistItem();
+  assert.match(refs.checklistError.textContent, /Checklist label is required/);
+
+  refs.checklistLabel.value = "Ignition";
+  await app.saveChecklistItem();
+  assert.match(refs.checklistError.textContent, /label is required/);
+  assert.match(refs.status.textContent, /Checklist write failed/);
 });

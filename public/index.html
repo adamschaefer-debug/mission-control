@@ -90,6 +90,31 @@
         <p id="log-loading" hidden>Loading captain logs…</p>
         <ul id="log-list" class="mission-list" aria-live="polite"></ul>
       </section>
+
+      <section class="panel">
+        <h2>Launch Checklist</h2>
+        <form id="checklist-form" class="mission-form">
+          <label>
+            <span>Mission</span>
+            <select id="checklist-mission" name="mission">
+              <option value="">Select mission</option>
+            </select>
+          </label>
+
+          <label>
+            <span>Checklist Item</span>
+            <input id="checklist-label" name="label" maxlength="200" required />
+          </label>
+
+          <div class="mission-form__actions">
+            <button id="checklist-submit" type="submit">Add Checklist Item</button>
+          </div>
+          <p id="checklist-error" class="error" role="alert" hidden></p>
+        </form>
+
+        <p id="checklist-loading" hidden>Loading launch checklist…</p>
+        <ul id="checklist-list" class="mission-list" aria-live="polite"></ul>
+      </section>
     </main>
     <script type="module" src="/app.js"></script>
   </body>
