@@ -14,5 +14,8 @@ export {
   getMission,
   listMissions,
   updateMission,
+  createCaptainLog,
+  getCaptainLog,
+  listCaptainLogs,
 } from "./db/index.js";
-export type { Project, Task, Mission } from "./db/index.js";
+export type { Project, Task, Mission, CaptainLog } from "./db/index.js";

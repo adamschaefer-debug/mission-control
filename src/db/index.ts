@@ -39,6 +39,14 @@ export interface Mission {
   updated_at: string;
 }
 
+export interface CaptainLog {
+  id: string;
+  mission_id: string | null;
+  entry: string;
+  created_at: string;
+  updated_at: string;
+}
+
 let db: Database.Database;
 
 export function initDb(path = ":memory:"): Database.Database {
@@ -235,4 +243,37 @@ export function updateMission(id: string, data: Partial<Omit<Mission, "id" | "cr
   const sets = fields.map((f) => `${f} = @${f}`).join(", ");
   d.prepare(`UPDATE missions SET ${sets}, updated_at = datetime('now') WHERE id = @id`).run({ ...data, id });
   return getMission(id);
+}
+
+// ── Captain Logs ──
+
+export function createCaptainLog(data: { entry: string; mission_id?: string | null }): CaptainLog {
+  const id = uuidv4();
+  const d = getDb();
+
+  d.prepare(`
+    INSERT INTO captain_logs (id, mission_id, entry)
+    VALUES (@id, @mission_id, @entry)
+  `).run({
+    id,
+    mission_id: data.mission_id ?? null,
+    entry: data.entry,
+  });
+
+  return getCaptainLog(id)!;
+}
+
+export function getCaptainLog(id: string): CaptainLog | undefined {
+  return getDb().prepare("SELECT * FROM captain_logs WHERE id = ?").get(id) as CaptainLog | undefined;
+}
+
+export function listCaptainLogs(missionId?: string): CaptainLog[] {
+  const d = getDb();
+  const orderBy = "ORDER BY created_at DESC, id DESC";
+
+  if (missionId) {
+    return d.prepare(`SELECT * FROM captain_logs WHERE mission_id = ? ${orderBy}`).all(missionId) as CaptainLog[];
+  }
+
+  return d.prepare(`SELECT * FROM captain_logs ${orderBy}`).all() as CaptainLog[];
 }

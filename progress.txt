@@ -47,3 +47,16 @@
 - DAL exports from src/db/index.ts, re-exported from src/index.ts
 - Schema evolution pattern: additive `CREATE TABLE/INDEX IF NOT EXISTS` with explicit CHECK constraints and FK rules
 - Deterministic DAL listing pattern: explicit business ordering + stable tie-breaker (`id ASC`) to avoid nondeterministic test/app behavior
+- Reverse-chronological history pattern for activity feeds/logs: `ORDER BY created_at DESC, id DESC` for deterministic ordering when timestamps collide
+
+### story-3: Implement captain log DAL with timestamped history
+- Added `CaptainLog` type and DAL methods in `src/db/index.ts`:
+  - `createCaptainLog` (stores log entry text with optional mission association)
+  - `getCaptainLog`
+  - `listCaptainLogs` (global or mission-filtered, reverse chronological order)
+- Re-exported captain log DAL and type from `src/index.ts`
+- Added captain log DAL tests in `src/test/db.test.ts`:
+  - create log entries with text + persisted timestamps
+  - retrieve mission log history in reverse chronological order
+  - verify persistence and queryability for mission-linked and global logs
+- Validation: `npm run build` and `npm test` both pass (26/26 tests)

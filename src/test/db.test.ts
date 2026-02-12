@@ -16,6 +16,9 @@ import {
   getMission,
   listMissions,
   updateMission,
+  createCaptainLog,
+  getCaptainLog,
+  listCaptainLogs,
 } from "../db/index.js";
 
 describe("mission-control DAL", () => {
@@ -158,6 +161,42 @@ describe("mission-control DAL", () => {
       assert.ok(plannedOnly.every((m) => m.status === "planned"));
       assert.ok(plannedOnly.some((m) => m.id === high.id));
       assert.equal(plannedOnly.some((m) => m.id === critical.id), false);
+    });
+  });
+
+  describe("captain logs", () => {
+    it("adds captain log entries with text and timestamp", () => {
+      const mission = createMission({ title: "Logbook Mission", priority: "medium", status: "active" });
+      const log = createCaptainLog({ mission_id: mission.id, entry: "T+00:03 systems nominal" });
+
+      assert.ok(log.id);
+      assert.equal(log.mission_id, mission.id);
+      assert.equal(log.entry, "T+00:03 systems nominal");
+      assert.ok(log.created_at);
+    });
+
+    it("retrieves captain log history in reverse chronological order", async () => {
+      const mission = createMission({ title: "Ordering Mission", priority: "low", status: "planned" });
+      const older = createCaptainLog({ mission_id: mission.id, entry: "older entry" });
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      const newer = createCaptainLog({ mission_id: mission.id, entry: "newer entry" });
+
+      const missionLogs = listCaptainLogs(mission.id);
+      assert.ok(missionLogs.length >= 2);
+      assert.equal(missionLogs[0].id, newer.id);
+      assert.equal(missionLogs[1].id, older.id);
+    });
+
+    it("persists and queries captain log data", () => {
+      const log = createCaptainLog({ entry: "General ship log" });
+      const loaded = getCaptainLog(log.id);
+
+      assert.ok(loaded);
+      assert.equal(loaded.entry, "General ship log");
+      assert.equal(loaded.mission_id, null);
+
+      const allLogs = listCaptainLogs();
+      assert.ok(allLogs.some((entry) => entry.id === log.id));
     });
   });
 });
