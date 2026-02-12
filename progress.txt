@@ -260,3 +260,4 @@
 
 ## Codebase Patterns
 - End-to-end confidence pattern: pair HTTP-level journey tests with direct DAL persistence assertions in the same test case to validate both user-visible behavior and storage integrity while keeping local test runtime fast.
+- Build/typecheck parity pattern: define an explicit `npm run typecheck` script (`tsc --noEmit`) even when `build` already runs TypeScript, so CI/verifier flows can enforce type safety with a stable command contract.
