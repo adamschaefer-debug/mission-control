@@ -24,3 +24,4 @@ export {
   toggleChecklistItem,
 } from "./db/index.js";
 export type { Project, Task, Mission, CaptainLog, ChecklistItem, MissionRun } from "./db/index.js";
+export { createApiServer, handleApiRequest } from "./api.js";

@@ -50,6 +50,30 @@
 - Reverse-chronological history pattern for activity feeds/logs: `ORDER BY created_at DESC, id DESC` for deterministic ordering when timestamps collide
 - Ordered checklist display pattern: sequence by explicit `sort_order`, then deterministic tie-breakers (`created_at ASC, id ASC`) to keep UI rendering stable
 - Domain action transaction pattern: wrap multi-table state transitions in a single SQLite transaction (validate → write event record → mutate aggregate) for atomic mission operations
+- API handler pattern: central `handleApiRequest` with explicit method+path routing, shared JSON/error responders, and consistent `{ error: string }` 400/404 responses for invalid payloads and missing resources
+
+### story-6: Expose backend HTTP API for missions, logs, checklist, and run action
+- Added `src/api.ts` with a local JSON HTTP API server and route handler (`createApiServer`, `handleApiRequest`)
+- Implemented mission API routes:
+  - `GET /api/missions` (optional `status` filter)
+  - `POST /api/missions` (validated create)
+  - `PATCH /api/missions/:id` (validated partial updates)
+- Implemented captain log routes:
+  - `GET /api/logs` (optional `missionId` filter)
+  - `POST /api/logs` (validated log entry create)
+- Implemented checklist routes:
+  - `GET /api/checklist?missionId=...`
+  - `PATCH /api/checklist/:id/toggle` with boolean `is_complete`
+- Implemented run action route:
+  - `POST /api/missions/:id/run` returning `{ mission, run }`
+- Added API tests in `src/test/api.test.ts` covering:
+  - create/edit/list missions
+  - add/list captain logs
+  - list/toggle checklist
+  - run mission response behavior
+  - validation error status/shape (`400` with `{ error }`)
+- Re-exported API server/handler from `src/index.ts`
+- Validation: `npm run build` and `npm test` pass (37/37 tests)
 
 ### story-3: Implement captain log DAL with timestamped history
 - Added `CaptainLog` type and DAL methods in `src/db/index.ts`:
