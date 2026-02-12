@@ -169,3 +169,25 @@
 
 ## Codebase Patterns
 - API + SPA coexistence pattern: route-gate `/api` first, then static serving for GET/HEAD, then fallback to `index.html` for non-API deep links so client-side routing works without breaking backend endpoints.
+
+### story MC-04: Implement Mission Board UI (create, edit, list)
+- Replaced placeholder SPA shell with a full themed Mission Board in `public/index.html`:
+  - mission create/edit form (title/description/priority/status)
+  - live status region + visible loading/error states
+  - mission list panel with edit actions
+- Implemented mission board client logic in `public/app.js`:
+  - `GET /api/missions` load/refresh workflow with recoverable error handling
+  - `POST /api/missions` create workflow with client validation
+  - `PATCH /api/missions/:id` edit workflow (title/description/priority/status)
+  - inline edit mode, cancel edit reset, and list re-render after save
+- Expanded command deck styling in `public/styles.css` for themed mission cards, badges, and form controls
+- Added mission UI behavior tests in `src/test/ui.test.ts`:
+  - initial mission rendering (title/priority/status indicators)
+  - create flow validation + POST wiring + refresh behavior
+  - edit flow PATCH wiring + persisted list update behavior
+  - loading/error recovery flow for mission listing
+- Validation: `npm run build` and `npm test` pass (46/46 tests)
+
+## Codebase Patterns
+- Browser app isolation pattern: keep SPA behavior in a single module (`public/app.js`) with an exported app factory (`createMissionBoardApp`) + thin browser bootstrap; this enables headless UI behavior tests without adding DOM test frameworks.
+- Mission UI resilience pattern: every mission write operation (create/edit) immediately re-fetches `/api/missions` to render canonical persisted state rather than relying on optimistic local mutation.
