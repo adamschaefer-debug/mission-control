@@ -1,0 +1,263 @@
+# Mission Control Progress
+
+## Completed Stories
+
+### story-1: Initialize TypeScript project scaffold
+- package.json with type:module, name mission-control
+- tsconfig.json targeting ES2022 with Node16 module resolution, outputting to dist/
+- src/ directory with index.ts entry point, src/db/ for data access, src/test/ for tests
+- npm install, npm run build, npm test all succeed
+- 12 tests passing (projects CRUD + tasks CRUD + reorder)
+
+### story-1: Define SQLite schema for missions, captain logs, checklist items, and mission runs
+- Extended `src/db/schema.ts` with mission-control tables:
+  - `missions` (priority/status CHECK constraints + timestamps)
+  - `captain_logs` (optional mission FK, ON DELETE SET NULL)
+  - `checklist_items` (mission FK, completion CHECK constraint, ordering)
+  - `mission_runs` (mission FK, state transition fields, timestamps)
+- Added supporting indexes for common lookups on mission state, logs, checklist ordering, and run history
+- Added schema tests for:
+  - New table/column creation
+  - Mission-related FK integrity
+  - CHECK constraint enforcement for mission priority/status
+  - Idempotent schema application
+
+### story-2: Implement mission DAL for create/edit/list workflows
+- Added `Mission` type + mission repository methods in `src/db/index.ts`:
+  - `createMission` (title required; priority/status defaults supported)
+  - `getMission`
+  - `updateMission` (partial updates + `updated_at` refresh)
+  - `listMissions` (optional status filter)
+- Implemented deterministic mission ordering in list queries:
+  - Priority rank (`critical` → `high` → `medium` → `low`)
+  - Tie-breakers: `created_at DESC`, then `id ASC`
+- Re-exported mission DAL from `src/index.ts`
+- Added DAL tests for mission workflows in `src/test/db.test.ts`:
+  - create mission with title/priority/status
+  - edit and persist mission fields
+  - deterministic ordering and status-filtered listing
+- Validation: `npm run build` and `npm test` both pass (23/23 tests)
+
+## Codebase Patterns
+- ESM throughout (type:module, .js extensions in imports)
+- Node16 module resolution
+- Node built-in test runner (node --test)
+- Tests compile to dist/test/ and run from there
+- better-sqlite3 for SQLite, uuid for ID generation
+- DAL exports from src/db/index.ts, re-exported from src/index.ts
+- Schema evolution pattern: additive `CREATE TABLE/INDEX IF NOT EXISTS` with explicit CHECK constraints and FK rules
+- Deterministic DAL listing pattern: explicit business ordering + stable tie-breaker (`id ASC`) to avoid nondeterministic test/app behavior
+- Reverse-chronological history pattern for activity feeds/logs: `ORDER BY created_at DESC, id DESC` for deterministic ordering when timestamps collide
+- Ordered checklist display pattern: sequence by explicit `sort_order`, then deterministic tie-breakers (`created_at ASC, id ASC`) to keep UI rendering stable
+- Domain action transaction pattern: wrap multi-table state transitions in a single SQLite transaction (validate → write event record → mutate aggregate) for atomic mission operations
+- API handler pattern: central `handleApiRequest` with explicit method+path routing, shared JSON/error responders, and consistent `{ error: string }` 400/404 responses for invalid payloads and missing resources
+- DAL guard pattern: validate domain inputs (required text, enum values, FK existence) in repository methods before write operations so errors are deterministic and friendlier than raw SQLite constraint failures
+- API error normalization pattern: map domain/repository exceptions to stable HTTP status + `{ error }` payloads (e.g., `Mission not found:*` => `404 mission not found`) so clients get consistent 4xx contracts
+
+### story-6: Expose backend HTTP API for missions, logs, checklist, and run action
+- Added `src/api.ts` with a local JSON HTTP API server and route handler (`createApiServer`, `handleApiRequest`)
+- Implemented mission API routes:
+  - `GET /api/missions` (optional `status` filter)
+  - `POST /api/missions` (validated create)
+  - `PATCH /api/missions/:id` (validated partial updates)
+- Implemented captain log routes:
+  - `GET /api/logs` (optional `missionId` filter)
+  - `POST /api/logs` (validated log entry create)
+- Implemented checklist routes:
+  - `GET /api/checklist?missionId=...`
+  - `PATCH /api/checklist/:id/toggle` with boolean `is_complete`
+- Implemented run action route:
+  - `POST /api/missions/:id/run` returning `{ mission, run }`
+- Added API tests in `src/test/api.test.ts` covering:
+  - create/edit/list missions
+  - add/list captain logs
+  - list/toggle checklist
+  - run mission response behavior
+  - validation error status/shape (`400` with `{ error }`)
+- Re-exported API server/handler from `src/index.ts`
+- Validation: `npm run build` and `npm test` pass (37/37 tests)
+
+### story-3: Implement captain log DAL with timestamped history
+- Added `CaptainLog` type and DAL methods in `src/db/index.ts`:
+  - `createCaptainLog` (stores log entry text with optional mission association)
+  - `getCaptainLog`
+  - `listCaptainLogs` (global or mission-filtered, reverse chronological order)
+- Re-exported captain log DAL and type from `src/index.ts`
+- Added captain log DAL tests in `src/test/db.test.ts`:
+  - create log entries with text + persisted timestamps
+  - retrieve mission log history in reverse chronological order
+  - verify persistence and queryability for mission-linked and global logs
+- Validation: `npm run build` and `npm test` both pass (26/26 tests)
+
+### story-4: Implement checklist DAL with persistent toggle state
+- Added `ChecklistItem` type and DAL methods in `src/db/index.ts`:
+  - `createChecklistItem` (supports optional sort_order; defaults to next mission-local position)
+  - `getChecklistItem`
+  - `listChecklistItems` (stable display ordering via `sort_order ASC, created_at ASC, id ASC`)
+  - `toggleChecklistItem` (persists `is_complete` and updates `updated_at`)
+- Re-exported checklist DAL methods and type from `src/index.ts`
+- Added checklist DAL tests in `src/test/db.test.ts`:
+  - create checklist items with mission-local incremental ordering
+  - toggle completion state and verify persistence through reload
+  - list items in deterministic display order using explicit sort positions
+- Validation: `npm run build` and `npm test` both pass (29/29 tests)
+
+### story-5: Implement Run Mission domain action
+- Added `MissionRun` type and `runMission(missionId)` service in `src/db/index.ts`
+- Implemented a transactional run flow:
+  - validates mission existence
+  - computes next status via explicit transition map (`planned→active`, `blocked→active`, `active→completed`, terminal states remain terminal)
+  - inserts `mission_runs` record with `from_status`, `to_status`, and `triggered_at`
+  - updates mission status and `updated_at`
+- Re-exported `runMission` and `MissionRun` from `src/index.ts`
+- Added run mission tests in `src/test/db.test.ts`:
+  - creates run record and advances state
+  - verifies transition rules across multiple runs
+  - throws expected error for nonexistent mission id
+- Validation: `npm run build` and `npm test` both pass (32/32 tests)
+
+### story MC-01: Stabilize persistence contract for Command Deck mission flows
+- Hardened mission-side DAL validations in `src/db/index.ts`:
+  - Mission create/update now validates non-empty title and allowed priority/status values before DB writes
+  - Captain log creation now validates non-empty entry and verifies mission existence when mission_id is supplied
+  - Checklist item creation now validates mission existence, non-empty label, and non-negative integer `sort_order`
+- Added mission run history DAL method:
+  - `listMissionRuns(missionId)` with deterministic ordering (`triggered_at DESC, id DESC`)
+- Improved deterministic ordering guarantees for existing task list queries:
+  - `listTasks` now orders by `sort_order ASC, created_at ASC, id ASC` for stable tie-breaking
+- Extended DAL test coverage in `src/test/db.test.ts`:
+  - Mission validation constraints
+  - Mission run history deterministic ordering + missing mission errors
+  - Captain log validation for entry + mission references
+  - Checklist validation for label, mission FK, and sort order
+- Validation: `npm run build` and `npm test` pass (41/41 tests)
+
+### story MC-02: Complete local HTTP API for mission workflows
+- Expanded API surface in `src/api.ts`:
+  - Added `POST /api/checklist` for checklist creation (mission_id, label, optional sort_order)
+  - Retained/normalized mission CRUD, logs, checklist list/toggle, and run mission endpoints
+- Added consistent API error normalization:
+  - Introduced `ApiHttpError` + repository error mapping (`Mission not found:*` => `404 mission not found`)
+  - Preserved uniform JSON error payload shape `{ error: string }` across validation and not-found cases
+- Extended API endpoint tests in `src/test/api.test.ts`:
+  - mission list filtering (`status`) + deterministic priority ordering assertions
+  - captain log mission-scoped and global retrieval
+  - checklist create/list/toggle flow via HTTP
+  - validation and not-found response shape/status consistency checks
+- Validation: `npm run build` and `npm test` pass (41/41 tests)
+
+
+### story MC-03: Serve Command Deck SPA shell from local app server
+- Upgraded `createApiServer` in `src/api.ts` to support mixed API + SPA hosting:
+  - `/api` and `/api/*` continue through `handleApiRequest`
+  - non-API GET/HEAD requests serve static files from `public/`
+  - unknown non-API routes now return the app shell (`index.html`) for SPA deep links
+- Added static asset serving safety + compatibility features:
+  - content-type mapping for HTML/CSS/JS/common assets
+  - path traversal guard via resolved-path containment checks
+  - configurable `createApiServer({ staticDir, shellFile })` options
+- Added frontend shell assets under `public/`:
+  - `index.html` Command Deck entry page
+  - `styles.css` themed deck styling
+  - `app.js` minimal shell boot script
+- Extended API/server tests in `src/test/api.test.ts`:
+  - verifies `/` serves HTML shell
+  - verifies static JS/CSS assets are routed and typed correctly
+  - verifies deep links (e.g. `/missions/alpha-1`) fall back to shell
+  - verifies `/api/missions` remains functional while SPA routing is enabled
+- Validation: `npm run build` and `npm test` pass (42/42 tests)
+
+## Codebase Patterns
+- API + SPA coexistence pattern: route-gate `/api` first, then static serving for GET/HEAD, then fallback to `index.html` for non-API deep links so client-side routing works without breaking backend endpoints.
+
+### story MC-04: Implement Mission Board UI (create, edit, list)
+- Replaced placeholder SPA shell with a full themed Mission Board in `public/index.html`:
+  - mission create/edit form (title/description/priority/status)
+  - live status region + visible loading/error states
+  - mission list panel with edit actions
+- Implemented mission board client logic in `public/app.js`:
+  - `GET /api/missions` load/refresh workflow with recoverable error handling
+  - `POST /api/missions` create workflow with client validation
+  - `PATCH /api/missions/:id` edit workflow (title/description/priority/status)
+  - inline edit mode, cancel edit reset, and list re-render after save
+- Expanded command deck styling in `public/styles.css` for themed mission cards, badges, and form controls
+- Added mission UI behavior tests in `src/test/ui.test.ts`:
+  - initial mission rendering (title/priority/status indicators)
+  - create flow validation + POST wiring + refresh behavior
+  - edit flow PATCH wiring + persisted list update behavior
+  - loading/error recovery flow for mission listing
+- Validation: `npm run build` and `npm test` pass (46/46 tests)
+
+## Codebase Patterns
+- Browser app isolation pattern: keep SPA behavior in a single module (`public/app.js`) with an exported app factory (`createMissionBoardApp`) + thin browser bootstrap; this enables headless UI behavior tests without adding DOM test frameworks.
+- Mission UI resilience pattern: every mission write operation (create/edit) immediately re-fetches `/api/missions` to render canonical persisted state rather than relying on optimistic local mutation.
+
+### story MC-05: Implement Captain Log panel UI
+- Added a new Captain Log panel to `public/index.html` with:
+  - mission-context selector
+  - timestamped log entry form
+  - live log history list
+  - loading/error states for resilient UX
+- Extended `public/app.js` to wire captain log UI behavior to API:
+  - `POST /api/logs` for creating new entries
+  - `GET /api/logs` and `GET /api/logs?missionId=...` for history retrieval
+  - mission-aware log filtering with context selector updates
+  - reverse-chronological history rendering with deterministic order preserved from API
+  - robust form validation + API error handling with user-facing status updates
+- Kept Mission Board behaviors intact while integrating log workflow into shared app state
+- Added UI tests in `src/test/ui.test.ts` for:
+  - captain log create flow and API payload assertions
+  - mission-scoped history rendering in reverse chronological order
+  - validation and API error handling behavior
+- Validation: `npm run build` and `npm test` pass (48/48 tests)
+
+## Codebase Patterns
+- Mission-context filter pattern: reuse mission list API state to hydrate selector options in related panels (like captain logs), then fetch scoped data with query params (`?missionId=...`) for context-aware views without duplicating mission fetch logic.
+- Shared status channel pattern: when multiple UI panels can perform async actions, keep each panel's own loading/error affordances while publishing concise operation outcomes to a single global status region.
+- Shared mission-selector sync pattern: when multiple panels depend on mission context (logs + checklist), centralize option rehydration from `GET /api/missions` while preserving each panel’s currently selected mission so cross-panel refreshes do not reset user context.
+
+### story MC-06: Implement Launch Checklist UI with persistent toggles
+- Added a dedicated Launch Checklist panel to `public/index.html` with mission selector, item creation form, loading/error states, and checklist list rendering.
+- Extended `public/app.js` with checklist UI workflows:
+  - `GET /api/checklist?missionId=...` mission-scoped checklist retrieval
+  - `POST /api/checklist` checklist item creation
+  - `PATCH /api/checklist/:id/toggle` completion state toggling
+  - persisted mission context selector synced from mission list refreshes
+  - stable checklist display preserving API ordering and completion affordances across reloads
+- Integrated checklist refresh into mission lifecycle updates to keep panel state current after mission writes.
+- Added UI tests in `src/test/ui.test.ts` for:
+  - checklist create + toggle API wiring and persisted completion state behavior
+  - stable ordering assertions across refreshes
+  - validation and API error surfacing for checklist panel interactions
+- Validation: `npm run build` and `npm test` pass (50/50 tests)
+
+### story MC-07: Implement Run Mission UI action and run feedback
+- Added a dedicated Run Mission panel in `public/index.html` with mission selector, run trigger button, error surface, and run feedback detail line.
+- Extended `public/app.js` to wire run workflow end-to-end:
+  - synced run mission selector from shared mission list state
+  - `POST /api/missions/:id/run` trigger via `saveRunMission`
+  - mission list refresh after run so returned backend status transition is reflected in UI
+  - persistent run feedback summary showing `from_status -> to_status` and latest run timestamp
+  - visible validation + API error handling that does not disrupt other deck panels
+- Added UI tests in `src/test/ui.test.ts` for:
+  - run mission API wiring and post-run status transition rendering
+  - run feedback timestamp/transition display assertions
+  - non-disruptive validation and API error handling behavior
+- Validation: `npm run build` and `npm test` pass (52/52 tests)
+
+## Codebase Patterns
+- Shared mission-selector sync pattern: when multiple panels depend on mission context (logs + checklist + run action), centralize option rehydration from `GET /api/missions` while preserving each panel’s currently selected mission so cross-panel refreshes do not reset user context.
+- Domain-action UX feedback pattern: for command actions that mutate backend state (like run mission), render a persistent human-readable transition summary from the API response (`from_status`, `to_status`, `triggered_at`) while independently refreshing canonical list state.
+
+### story MC-08: End-to-end local usability hardening and regression safety
+- Added full local journey integration coverage in `src/test/journey.test.ts` that exercises mission create/edit, captain log writes, checklist create/toggle, run mission transition, and persisted state verification through both API and DAL reads.
+- Added explicit regression assertions in the same end-to-end test to verify existing projects/tasks workflows still work after mission-control journey operations.
+- Expanded `README.md` with validated local run instructions:
+  - install/build/test commands
+  - local server launch and UI/API URLs
+  - manual end-to-end journey checklist for local verification
+- Validation: `npm run build && npm test` passes (53/53 tests), including end-to-end local usability flow.
+
+## Codebase Patterns
+- End-to-end confidence pattern: pair HTTP-level journey tests with direct DAL persistence assertions in the same test case to validate both user-visible behavior and storage integrity while keeping local test runtime fast.
+- Build/typecheck parity pattern: define an explicit `npm run typecheck` script (`tsc --noEmit`) even when `build` already runs TypeScript, so CI/verifier flows can enforce type safety with a stable command contract.
