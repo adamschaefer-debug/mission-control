@@ -67,7 +67,38 @@ export interface MissionRun {
   updated_at: string;
 }
 
+const MISSION_PRIORITIES = ["low", "medium", "high", "critical"] as const;
+const MISSION_STATUSES = ["planned", "active", "blocked", "completed", "aborted"] as const;
+
 let db: Database.Database;
+
+function ensureNonEmptyString(value: string, fieldName: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`${fieldName} is required`);
+  }
+  return trimmed;
+}
+
+function ensureMissionExists(id: string): void {
+  if (!getMission(id)) {
+    throw new Error(`Mission not found: ${id}`);
+  }
+}
+
+function ensureMissionPriority(value: string): Mission["priority"] {
+  if (!MISSION_PRIORITIES.includes(value as Mission["priority"])) {
+    throw new Error(`Invalid mission priority: ${value}`);
+  }
+  return value as Mission["priority"];
+}
+
+function ensureMissionStatus(value: string): Mission["status"] {
+  if (!MISSION_STATUSES.includes(value as Mission["status"])) {
+    throw new Error(`Invalid mission status: ${value}`);
+  }
+  return value as Mission["status"];
+}
 
 export function initDb(path = ":memory:"): Database.Database {
   db = new Database(path);
@@ -161,9 +192,9 @@ export function getTask(id: string): Task | undefined {
 export function listTasks(projectId: string, status?: Task["status"]): Task[] {
   const d = getDb();
   if (status) {
-    return d.prepare("SELECT * FROM tasks WHERE project_id = ? AND status = ? ORDER BY sort_order").all(projectId, status) as Task[];
+    return d.prepare("SELECT * FROM tasks WHERE project_id = ? AND status = ? ORDER BY sort_order ASC, created_at ASC, id ASC").all(projectId, status) as Task[];
   }
-  return d.prepare("SELECT * FROM tasks WHERE project_id = ? ORDER BY sort_order").all(projectId) as Task[];
+  return d.prepare("SELECT * FROM tasks WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC, id ASC").all(projectId) as Task[];
 }
 
 export function updateTask(id: string, data: Partial<Omit<Task, "id" | "created_at" | "updated_at">>): Task | undefined {
@@ -213,15 +244,19 @@ export function reorderTask(id: string, newPosition: number): Task | undefined {
 export function createMission(data: Partial<Omit<Mission, "id" | "created_at" | "updated_at">> & { title: string }): Mission {
   const id = uuidv4();
   const d = getDb();
+  const title = ensureNonEmptyString(data.title, "Mission title");
+  const priority = ensureMissionPriority(data.priority ?? "medium");
+  const status = ensureMissionStatus(data.status ?? "planned");
+
   d.prepare(`
     INSERT INTO missions (id, title, description, priority, status)
     VALUES (@id, @title, @description, @priority, @status)
   `).run({
     id,
-    title: data.title,
+    title,
     description: data.description ?? null,
-    priority: data.priority ?? "medium",
-    status: data.status ?? "planned",
+    priority,
+    status,
   });
   return getMission(id)!;
 }
@@ -256,6 +291,16 @@ export function updateMission(id: string, data: Partial<Omit<Mission, "id" | "cr
   const d = getDb();
   const existing = getMission(id);
   if (!existing) return undefined;
+
+  if (data.title !== undefined) {
+    data.title = ensureNonEmptyString(data.title, "Mission title");
+  }
+  if (data.priority !== undefined) {
+    data.priority = ensureMissionPriority(data.priority);
+  }
+  if (data.status !== undefined) {
+    data.status = ensureMissionStatus(data.status);
+  }
 
   const fields = Object.keys(data).filter((k) => data[k as keyof typeof data] !== undefined);
   if (fields.length === 0) return existing;
@@ -304,11 +349,22 @@ export function runMission(missionId: string): MissionRun {
   return txn(missionId);
 }
 
+export function listMissionRuns(missionId: string): MissionRun[] {
+  ensureMissionExists(missionId);
+  return getDb()
+    .prepare("SELECT * FROM mission_runs WHERE mission_id = ? ORDER BY triggered_at DESC, id DESC")
+    .all(missionId) as MissionRun[];
+}
+
 // ── Captain Logs ──
 
 export function createCaptainLog(data: { entry: string; mission_id?: string | null }): CaptainLog {
   const id = uuidv4();
   const d = getDb();
+  const entry = ensureNonEmptyString(data.entry, "Captain log entry");
+  if (data.mission_id) {
+    ensureMissionExists(data.mission_id);
+  }
 
   d.prepare(`
     INSERT INTO captain_logs (id, mission_id, entry)
@@ -316,7 +372,7 @@ export function createCaptainLog(data: { entry: string; mission_id?: string | nu
   `).run({
     id,
     mission_id: data.mission_id ?? null,
-    entry: data.entry,
+    entry,
   });
 
   return getCaptainLog(id)!;
@@ -342,11 +398,15 @@ export function listCaptainLogs(missionId?: string): CaptainLog[] {
 export function createChecklistItem(data: { mission_id: string; label: string; sort_order?: number }): ChecklistItem {
   const id = uuidv4();
   const d = getDb();
+  ensureMissionExists(data.mission_id);
+  const label = ensureNonEmptyString(data.label, "Checklist label");
 
   let sortOrder = data.sort_order;
   if (sortOrder === undefined) {
     const row = d.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM checklist_items WHERE mission_id = ?").get(data.mission_id) as { next: number };
     sortOrder = row.next;
+  } else if (!Number.isInteger(sortOrder) || sortOrder < 0) {
+    throw new Error("Checklist sort_order must be a non-negative integer");
   }
 
   d.prepare(`
@@ -355,7 +415,7 @@ export function createChecklistItem(data: { mission_id: string; label: string; s
   `).run({
     id,
     mission_id: data.mission_id,
-    label: data.label,
+    label,
     sort_order: sortOrder,
   });
 

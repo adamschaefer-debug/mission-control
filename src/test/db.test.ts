@@ -17,6 +17,7 @@ import {
   listMissions,
   updateMission,
   runMission,
+  listMissionRuns,
   createCaptainLog,
   getCaptainLog,
   listCaptainLogs,
@@ -167,6 +168,12 @@ describe("mission-control DAL", () => {
       assert.ok(plannedOnly.some((m) => m.id === high.id));
       assert.equal(plannedOnly.some((m) => m.id === critical.id), false);
     });
+
+    it("enforces mission constraints through DAL validation", () => {
+      assert.throws(() => createMission({ title: "   " }), /Mission title is required/);
+      assert.throws(() => createMission({ title: "Bad Priority", priority: "urgent" as never }), /Invalid mission priority: urgent/);
+      assert.throws(() => createMission({ title: "Bad Status", status: "launching" as never }), /Invalid mission status: launching/);
+    });
   });
 
   describe("run mission", () => {
@@ -201,8 +208,20 @@ describe("mission-control DAL", () => {
       assert.equal(completedMission.status, "completed");
     });
 
+    it("returns mission run history in deterministic reverse chronological order", async () => {
+      const mission = createMission({ title: "Run History", priority: "high", status: "planned" });
+      const first = runMission(mission.id);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      const second = runMission(mission.id);
+
+      const runs = listMissionRuns(mission.id);
+      assert.equal(runs[0].id, second.id);
+      assert.equal(runs[1].id, first.id);
+    });
+
     it("returns an error for nonexistent mission IDs", () => {
       assert.throws(() => runMission("missing-mission-id"), /Mission not found: missing-mission-id/);
+      assert.throws(() => listMissionRuns("missing-mission-id"), /Mission not found: missing-mission-id/);
     });
   });
 
@@ -239,6 +258,11 @@ describe("mission-control DAL", () => {
 
       const allLogs = listCaptainLogs();
       assert.ok(allLogs.some((entry) => entry.id === log.id));
+    });
+
+    it("enforces captain log entry and mission references", () => {
+      assert.throws(() => createCaptainLog({ entry: "   " }), /Captain log entry is required/);
+      assert.throws(() => createCaptainLog({ mission_id: "missing-mission", entry: "hello" }), /Mission not found: missing-mission/);
     });
   });
 
@@ -282,6 +306,13 @@ describe("mission-control DAL", () => {
         listed.map((item) => item.id),
         [early.id, middle.id, late.id],
       );
+    });
+
+    it("enforces checklist constraints via DAL", () => {
+      const mission = createMission({ title: "Checklist Constraints", priority: "medium", status: "planned" });
+      assert.throws(() => createChecklistItem({ mission_id: mission.id, label: "   " }), /Checklist label is required/);
+      assert.throws(() => createChecklistItem({ mission_id: "missing-mission", label: "Ready" }), /Mission not found: missing-mission/);
+      assert.throws(() => createChecklistItem({ mission_id: mission.id, label: "Bad sort", sort_order: -1 }), /Checklist sort_order must be a non-negative integer/);
     });
   });
 });

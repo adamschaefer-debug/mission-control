@@ -51,6 +51,7 @@
 - Ordered checklist display pattern: sequence by explicit `sort_order`, then deterministic tie-breakers (`created_at ASC, id ASC`) to keep UI rendering stable
 - Domain action transaction pattern: wrap multi-table state transitions in a single SQLite transaction (validate → write event record → mutate aggregate) for atomic mission operations
 - API handler pattern: central `handleApiRequest` with explicit method+path routing, shared JSON/error responders, and consistent `{ error: string }` 400/404 responses for invalid payloads and missing resources
+- DAL guard pattern: validate domain inputs (required text, enum values, FK existence) in repository methods before write operations so errors are deterministic and friendlier than raw SQLite constraint failures
 
 ### story-6: Expose backend HTTP API for missions, logs, checklist, and run action
 - Added `src/api.ts` with a local JSON HTTP API server and route handler (`createApiServer`, `handleApiRequest`)
@@ -113,3 +114,20 @@
   - verifies transition rules across multiple runs
   - throws expected error for nonexistent mission id
 - Validation: `npm run build` and `npm test` both pass (32/32 tests)
+
+### story MC-01: Stabilize persistence contract for Command Deck mission flows
+- Hardened mission-side DAL validations in `src/db/index.ts`:
+  - Mission create/update now validates non-empty title and allowed priority/status values before DB writes
+  - Captain log creation now validates non-empty entry and verifies mission existence when mission_id is supplied
+  - Checklist item creation now validates mission existence, non-empty label, and non-negative integer `sort_order`
+- Added mission run history DAL method:
+  - `listMissionRuns(missionId)` with deterministic ordering (`triggered_at DESC, id DESC`)
+- Improved deterministic ordering guarantees for existing task list queries:
+  - `listTasks` now orders by `sort_order ASC, created_at ASC, id ASC` for stable tie-breaking
+- Extended DAL test coverage in `src/test/db.test.ts`:
+  - Mission validation constraints
+  - Mission run history deterministic ordering + missing mission errors
+  - Captain log validation for entry + mission references
+  - Checklist validation for label, mission FK, and sort order
+- Validation: `npm run build` and `npm test` pass (41/41 tests)
+

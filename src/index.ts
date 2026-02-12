@@ -15,6 +15,7 @@ export {
   listMissions,
   updateMission,
   runMission,
+  listMissionRuns,
   createCaptainLog,
   getCaptainLog,
   listCaptainLogs,
