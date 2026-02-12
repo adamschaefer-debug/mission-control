@@ -49,6 +49,7 @@
 - Deterministic DAL listing pattern: explicit business ordering + stable tie-breaker (`id ASC`) to avoid nondeterministic test/app behavior
 - Reverse-chronological history pattern for activity feeds/logs: `ORDER BY created_at DESC, id DESC` for deterministic ordering when timestamps collide
 - Ordered checklist display pattern: sequence by explicit `sort_order`, then deterministic tie-breakers (`created_at ASC, id ASC`) to keep UI rendering stable
+- Domain action transaction pattern: wrap multi-table state transitions in a single SQLite transaction (validate → write event record → mutate aggregate) for atomic mission operations
 
 ### story-3: Implement captain log DAL with timestamped history
 - Added `CaptainLog` type and DAL methods in `src/db/index.ts`:
@@ -74,3 +75,17 @@
   - toggle completion state and verify persistence through reload
   - list items in deterministic display order using explicit sort positions
 - Validation: `npm run build` and `npm test` both pass (29/29 tests)
+
+### story-5: Implement Run Mission domain action
+- Added `MissionRun` type and `runMission(missionId)` service in `src/db/index.ts`
+- Implemented a transactional run flow:
+  - validates mission existence
+  - computes next status via explicit transition map (`planned→active`, `blocked→active`, `active→completed`, terminal states remain terminal)
+  - inserts `mission_runs` record with `from_status`, `to_status`, and `triggered_at`
+  - updates mission status and `updated_at`
+- Re-exported `runMission` and `MissionRun` from `src/index.ts`
+- Added run mission tests in `src/test/db.test.ts`:
+  - creates run record and advances state
+  - verifies transition rules across multiple runs
+  - throws expected error for nonexistent mission id
+- Validation: `npm run build` and `npm test` both pass (32/32 tests)

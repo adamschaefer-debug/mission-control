@@ -16,6 +16,7 @@ import {
   getMission,
   listMissions,
   updateMission,
+  runMission,
   createCaptainLog,
   getCaptainLog,
   listCaptainLogs,
@@ -165,6 +166,43 @@ describe("mission-control DAL", () => {
       assert.ok(plannedOnly.every((m) => m.status === "planned"));
       assert.ok(plannedOnly.some((m) => m.id === high.id));
       assert.equal(plannedOnly.some((m) => m.id === critical.id), false);
+    });
+  });
+
+  describe("run mission", () => {
+    it("creates mission run records and advances mission status", () => {
+      const mission = createMission({ title: "Run Alpha", priority: "high", status: "planned" });
+      const run = runMission(mission.id);
+
+      assert.ok(run.id);
+      assert.equal(run.mission_id, mission.id);
+      assert.equal(run.from_status, "planned");
+      assert.equal(run.to_status, "active");
+      assert.ok(run.triggered_at);
+
+      const updatedMission = getMission(mission.id);
+      assert.ok(updatedMission);
+      assert.equal(updatedMission.status, "active");
+    });
+
+    it("applies transition rules across subsequent mission runs", () => {
+      const mission = createMission({ title: "Run Beta", priority: "medium", status: "blocked" });
+
+      const first = runMission(mission.id);
+      assert.equal(first.from_status, "blocked");
+      assert.equal(first.to_status, "active");
+
+      const second = runMission(mission.id);
+      assert.equal(second.from_status, "active");
+      assert.equal(second.to_status, "completed");
+
+      const completedMission = getMission(mission.id);
+      assert.ok(completedMission);
+      assert.equal(completedMission.status, "completed");
+    });
+
+    it("returns an error for nonexistent mission IDs", () => {
+      assert.throws(() => runMission("missing-mission-id"), /Mission not found: missing-mission-id/);
     });
   });
 

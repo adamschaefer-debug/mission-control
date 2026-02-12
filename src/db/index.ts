@@ -57,6 +57,16 @@ export interface ChecklistItem {
   updated_at: string;
 }
 
+export interface MissionRun {
+  id: string;
+  mission_id: string;
+  from_status: Mission["status"];
+  to_status: Mission["status"];
+  triggered_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
 let db: Database.Database;
 
 export function initDb(path = ":memory:"): Database.Database {
@@ -253,6 +263,45 @@ export function updateMission(id: string, data: Partial<Omit<Mission, "id" | "cr
   const sets = fields.map((f) => `${f} = @${f}`).join(", ");
   d.prepare(`UPDATE missions SET ${sets}, updated_at = datetime('now') WHERE id = @id`).run({ ...data, id });
   return getMission(id);
+}
+
+const MISSION_STATUS_TRANSITIONS: Record<Mission["status"], Mission["status"]> = {
+  planned: "active",
+  active: "completed",
+  blocked: "active",
+  completed: "completed",
+  aborted: "aborted",
+};
+
+export function runMission(missionId: string): MissionRun {
+  const d = getDb();
+
+  const txn = d.transaction((id: string): MissionRun => {
+    const mission = getMission(id);
+    if (!mission) {
+      throw new Error(`Mission not found: ${id}`);
+    }
+
+    const fromStatus = mission.status;
+    const toStatus = MISSION_STATUS_TRANSITIONS[fromStatus];
+    const runId = uuidv4();
+
+    d.prepare(`
+      INSERT INTO mission_runs (id, mission_id, from_status, to_status, triggered_at)
+      VALUES (@id, @mission_id, @from_status, @to_status, datetime('now'))
+    `).run({
+      id: runId,
+      mission_id: id,
+      from_status: fromStatus,
+      to_status: toStatus,
+    });
+
+    d.prepare(`UPDATE missions SET status = ?, updated_at = datetime('now') WHERE id = ?`).run(toStatus, id);
+
+    return d.prepare("SELECT * FROM mission_runs WHERE id = ?").get(runId) as MissionRun;
+  });
+
+  return txn(missionId);
 }
 
 // ── Captain Logs ──
