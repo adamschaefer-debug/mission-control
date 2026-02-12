@@ -1,4 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createReadStream, existsSync, statSync } from "node:fs";
+import path from "node:path";
 import {
   createCaptainLog,
   createChecklistItem,
@@ -15,6 +17,11 @@ import {
 
 interface ApiError {
   error: string;
+}
+
+interface ApiServerOptions {
+  staticDir?: string;
+  shellFile?: string;
 }
 
 class ApiHttpError extends Error {
@@ -35,6 +42,12 @@ function sendJson(res: ServerResponse, statusCode: number, payload: unknown): vo
 
 function sendError(res: ServerResponse, statusCode: number, message: string): void {
   sendJson(res, statusCode, { error: message } satisfies ApiError);
+}
+
+function sendText(res: ServerResponse, statusCode: number, message: string): void {
+  res.statusCode = statusCode;
+  res.setHeader("content-type", "text/plain; charset=utf-8");
+  res.end(message);
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -81,6 +94,74 @@ function isMissionPriority(value: unknown): value is Mission["priority"] {
 
 function isMissionStatus(value: unknown): value is Mission["status"] {
   return value === "planned" || value === "active" || value === "blocked" || value === "completed" || value === "aborted";
+}
+
+function contentTypeFor(filePath: string): string {
+  const extension = path.extname(filePath).toLowerCase();
+  switch (extension) {
+    case ".html":
+      return "text/html; charset=utf-8";
+    case ".js":
+      return "text/javascript; charset=utf-8";
+    case ".css":
+      return "text/css; charset=utf-8";
+    case ".json":
+      return "application/json; charset=utf-8";
+    case ".svg":
+      return "image/svg+xml";
+    case ".png":
+      return "image/png";
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+function safeResolveStaticPath(staticDir: string, requestPath: string): string | null {
+  const normalizedPath = decodeURIComponent(requestPath).replace(/^\/+/, "");
+  const resolved = path.resolve(staticDir, normalizedPath);
+  const relativeToStatic = path.relative(staticDir, resolved);
+  if (relativeToStatic.startsWith("..") || path.isAbsolute(relativeToStatic)) {
+    return null;
+  }
+  return resolved;
+}
+
+function sendStaticFile(res: ServerResponse, filePath: string): void {
+  res.statusCode = 200;
+  res.setHeader("content-type", contentTypeFor(filePath));
+  createReadStream(filePath).pipe(res);
+}
+
+function serveSpaRequest(req: IncomingMessage, res: ServerResponse, staticDir: string, shellFile: string): void {
+  const method = req.method ?? "GET";
+  if (method !== "GET" && method !== "HEAD") {
+    sendText(res, 404, "route not found");
+    return;
+  }
+
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const requestPath = url.pathname;
+
+  const requestedFile = safeResolveStaticPath(staticDir, requestPath);
+  if (!requestedFile) {
+    sendText(res, 400, "invalid asset path");
+    return;
+  }
+
+  if (existsSync(requestedFile) && statSync(requestedFile).isFile()) {
+    return sendStaticFile(res, requestedFile);
+  }
+
+  const shellPath = path.resolve(staticDir, shellFile);
+  if (!existsSync(shellPath) || !statSync(shellPath).isFile()) {
+    sendText(res, 404, "app shell not found");
+    return;
+  }
+
+  return sendStaticFile(res, shellPath);
 }
 
 export async function handleApiRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -275,8 +356,17 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
   }
 }
 
-export function createApiServer() {
+export function createApiServer(options: ApiServerOptions = {}) {
+  const staticDir = options.staticDir ?? path.resolve(process.cwd(), "public");
+  const shellFile = options.shellFile ?? "index.html";
+
   return createServer((req, res) => {
-    void handleApiRequest(req, res);
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+      void handleApiRequest(req, res);
+      return;
+    }
+
+    serveSpaRequest(req, res, staticDir, shellFile);
   });
 }

@@ -155,6 +155,33 @@ describe("mission-control API", () => {
     assert.ok(runJson.run.triggered_at);
   });
 
+  it("serves SPA shell, static assets, and preserves API routing", async () => {
+    const shellResponse = await fetch(`${baseUrl}/`);
+    assert.equal(shellResponse.status, 200);
+    assert.match(shellResponse.headers.get("content-type") ?? "", /text\/html/);
+    const shellHtml = await shellResponse.text();
+    assert.match(shellHtml, /Mission Control Command Deck/);
+
+    const cssResponse = await fetch(`${baseUrl}/styles.css`);
+    assert.equal(cssResponse.status, 200);
+    assert.match(cssResponse.headers.get("content-type") ?? "", /text\/css/);
+
+    const appResponse = await fetch(`${baseUrl}/app.js`);
+    assert.equal(appResponse.status, 200);
+    assert.match(appResponse.headers.get("content-type") ?? "text/javascript", /(text|application)\/javascript/);
+
+    const deepLinkResponse = await fetch(`${baseUrl}/missions/alpha-1`);
+    assert.equal(deepLinkResponse.status, 200);
+    assert.match(deepLinkResponse.headers.get("content-type") ?? "", /text\/html/);
+    const deepLinkHtml = await deepLinkResponse.text();
+    assert.match(deepLinkHtml, /Mission Control Command Deck/);
+
+    const apiResponse = await fetch(`${baseUrl}/api/missions`);
+    assert.equal(apiResponse.status, 200);
+    const apiJson = (await apiResponse.json()) as { missions: unknown[] };
+    assert.ok(Array.isArray(apiJson.missions));
+  });
+
   it("returns consistent JSON errors for validation and not-found cases", async () => {
     const badMission = await fetch(`${baseUrl}/api/missions`, {
       method: "POST",

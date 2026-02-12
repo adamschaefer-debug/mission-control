@@ -146,3 +146,26 @@
   - validation and not-found response shape/status consistency checks
 - Validation: `npm run build` and `npm test` pass (41/41 tests)
 
+
+### story MC-03: Serve Command Deck SPA shell from local app server
+- Upgraded `createApiServer` in `src/api.ts` to support mixed API + SPA hosting:
+  - `/api` and `/api/*` continue through `handleApiRequest`
+  - non-API GET/HEAD requests serve static files from `public/`
+  - unknown non-API routes now return the app shell (`index.html`) for SPA deep links
+- Added static asset serving safety + compatibility features:
+  - content-type mapping for HTML/CSS/JS/common assets
+  - path traversal guard via resolved-path containment checks
+  - configurable `createApiServer({ staticDir, shellFile })` options
+- Added frontend shell assets under `public/`:
+  - `index.html` Command Deck entry page
+  - `styles.css` themed deck styling
+  - `app.js` minimal shell boot script
+- Extended API/server tests in `src/test/api.test.ts`:
+  - verifies `/` serves HTML shell
+  - verifies static JS/CSS assets are routed and typed correctly
+  - verifies deep links (e.g. `/missions/alpha-1`) fall back to shell
+  - verifies `/api/missions` remains functional while SPA routing is enabled
+- Validation: `npm run build` and `npm test` pass (42/42 tests)
+
+## Codebase Patterns
+- API + SPA coexistence pattern: route-gate `/api` first, then static serving for GET/HEAD, then fallback to `index.html` for non-API deep links so client-side routing works without breaking backend endpoints.
