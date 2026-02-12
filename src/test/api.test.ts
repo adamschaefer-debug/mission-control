@@ -1,14 +1,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
-import {
-  createChecklistItem,
-  createMission,
-  createApiServer,
-  getChecklistItem,
-  getDb,
-  initDb,
-} from "../index.js";
+import { createMission, createApiServer, getChecklistItem, getDb, initDb } from "../index.js";
 
 describe("mission-control API", () => {
   let baseUrl = "";
@@ -26,24 +19,34 @@ describe("mission-control API", () => {
     getDb().close();
   });
 
-  it("supports create/edit/list missions", async () => {
-    const createdResponse = await fetch(`${baseUrl}/api/missions`, {
+  it("supports create/edit/list missions with filtering + deterministic priority ordering", async () => {
+    const mediumResponse = await fetch(`${baseUrl}/api/missions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: "Dock Supply Shuttle", priority: "high" }),
+      body: JSON.stringify({ title: "Dock Supply Shuttle", priority: "medium" }),
+    });
+    const criticalResponse = await fetch(`${baseUrl}/api/missions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Emergency Hull Patch", priority: "critical" }),
     });
 
-    assert.equal(createdResponse.status, 201);
-    const createdJson = (await createdResponse.json()) as { mission: { id: string; status: string; title: string } };
-    assert.equal(createdJson.mission.title, "Dock Supply Shuttle");
-    assert.equal(createdJson.mission.status, "planned");
+    assert.equal(mediumResponse.status, 201);
+    assert.equal(criticalResponse.status, 201);
+
+    const mediumMission = (await mediumResponse.json()) as { mission: { id: string; status: string; title: string } };
+    const criticalMission = (await criticalResponse.json()) as { mission: { id: string; status: string; title: string } };
+
+    assert.equal(mediumMission.mission.status, "planned");
 
     const listResponse = await fetch(`${baseUrl}/api/missions`);
     assert.equal(listResponse.status, 200);
     const listJson = (await listResponse.json()) as { missions: Array<{ id: string }> };
-    assert.ok(listJson.missions.some((mission) => mission.id === createdJson.mission.id));
 
-    const patchResponse = await fetch(`${baseUrl}/api/missions/${createdJson.mission.id}`, {
+    const missionIdsInOrder = listJson.missions.map((mission) => mission.id);
+    assert.ok(missionIdsInOrder.indexOf(criticalMission.mission.id) < missionIdsInOrder.indexOf(mediumMission.mission.id));
+
+    const patchResponse = await fetch(`${baseUrl}/api/missions/${mediumMission.mission.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ status: "blocked", title: "Dock Supply Shuttle (delayed)" }),
@@ -53,37 +56,68 @@ describe("mission-control API", () => {
     const patchedJson = (await patchResponse.json()) as { mission: { status: string; title: string } };
     assert.equal(patchedJson.mission.status, "blocked");
     assert.equal(patchedJson.mission.title, "Dock Supply Shuttle (delayed)");
+
+    const filteredResponse = await fetch(`${baseUrl}/api/missions?status=blocked`);
+    assert.equal(filteredResponse.status, 200);
+    const filteredJson = (await filteredResponse.json()) as { missions: Array<{ id: string; status: string }> };
+    assert.deepEqual(
+      filteredJson.missions.map((mission) => mission.id),
+      [mediumMission.mission.id],
+    );
+    assert.ok(filteredJson.missions.every((mission) => mission.status === "blocked"));
   });
 
-  it("supports add/list captain log entries", async () => {
+  it("supports add/list captain log entries with mission-scoped + global retrieval", async () => {
     const mission = createMission({ title: "Log Target" });
 
-    const createLogResponse = await fetch(`${baseUrl}/api/logs`, {
+    const missionLogResponse = await fetch(`${baseUrl}/api/logs`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mission_id: mission.id, entry: "Entered lunar transfer trajectory" }),
     });
 
-    assert.equal(createLogResponse.status, 201);
+    const globalLogResponse = await fetch(`${baseUrl}/api/logs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entry: "General station status nominal" }),
+    });
 
-    const listLogsResponse = await fetch(`${baseUrl}/api/logs?missionId=${encodeURIComponent(mission.id)}`);
-    assert.equal(listLogsResponse.status, 200);
+    assert.equal(missionLogResponse.status, 201);
+    assert.equal(globalLogResponse.status, 201);
 
-    const logsJson = (await listLogsResponse.json()) as { logs: Array<{ entry: string; mission_id: string }> };
-    assert.ok(logsJson.logs.some((log) => log.entry === "Entered lunar transfer trajectory" && log.mission_id === mission.id));
+    const listMissionLogsResponse = await fetch(`${baseUrl}/api/logs?missionId=${encodeURIComponent(mission.id)}`);
+    assert.equal(listMissionLogsResponse.status, 200);
+
+    const missionLogsJson = (await listMissionLogsResponse.json()) as { logs: Array<{ entry: string; mission_id: string | null }> };
+    assert.ok(missionLogsJson.logs.every((log) => log.mission_id === mission.id));
+
+    const listGlobalLogsResponse = await fetch(`${baseUrl}/api/logs`);
+    assert.equal(listGlobalLogsResponse.status, 200);
+    const globalLogsJson = (await listGlobalLogsResponse.json()) as { logs: Array<{ entry: string; mission_id: string | null }> };
+
+    assert.ok(globalLogsJson.logs.some((log) => log.entry === "Entered lunar transfer trajectory" && log.mission_id === mission.id));
+    assert.ok(globalLogsJson.logs.some((log) => log.entry === "General station status nominal" && log.mission_id === null));
   });
 
-  it("supports list/toggle checklist items", async () => {
+  it("supports create/list/toggle checklist items", async () => {
     const mission = createMission({ title: "Checklist API Mission" });
-    const checklistItem = createChecklistItem({ mission_id: mission.id, label: "Main engines preheated" });
+
+    const createResponse = await fetch(`${baseUrl}/api/checklist`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mission_id: mission.id, label: "Main engines preheated" }),
+    });
+
+    assert.equal(createResponse.status, 201);
+    const createdJson = (await createResponse.json()) as { item: { id: string } };
 
     const listResponse = await fetch(`${baseUrl}/api/checklist?missionId=${encodeURIComponent(mission.id)}`);
     assert.equal(listResponse.status, 200);
 
     const listJson = (await listResponse.json()) as { items: Array<{ id: string }> };
-    assert.ok(listJson.items.some((item) => item.id === checklistItem.id));
+    assert.ok(listJson.items.some((item) => item.id === createdJson.item.id));
 
-    const toggleResponse = await fetch(`${baseUrl}/api/checklist/${checklistItem.id}/toggle`, {
+    const toggleResponse = await fetch(`${baseUrl}/api/checklist/${createdJson.item.id}/toggle`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ is_complete: true }),
@@ -93,7 +127,7 @@ describe("mission-control API", () => {
     const toggledJson = (await toggleResponse.json()) as { item: { is_complete: number } };
     assert.equal(toggledJson.item.is_complete, 1);
 
-    const reloaded = getChecklistItem(checklistItem.id);
+    const reloaded = getChecklistItem(createdJson.item.id);
     assert.ok(reloaded);
     assert.equal(reloaded.is_complete, 1);
   });
@@ -121,7 +155,7 @@ describe("mission-control API", () => {
     assert.ok(runJson.run.triggered_at);
   });
 
-  it("returns consistent 400 validation errors for bad input", async () => {
+  it("returns consistent JSON errors for validation and not-found cases", async () => {
     const badMission = await fetch(`${baseUrl}/api/missions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -141,5 +175,25 @@ describe("mission-control API", () => {
     assert.equal(badChecklistToggle.status, 400);
     const badChecklistJson = (await badChecklistToggle.json()) as { error: string };
     assert.ok(badChecklistJson.error.includes("is_complete"));
+
+    const missingMissionPatch = await fetch(`${baseUrl}/api/missions/missing-id`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "blocked" }),
+    });
+
+    assert.equal(missingMissionPatch.status, 404);
+    const missingMissionPatchJson = (await missingMissionPatch.json()) as { error: string };
+    assert.equal(missingMissionPatchJson.error, "mission not found");
+
+    const checklistUnknownMission = await fetch(`${baseUrl}/api/checklist`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mission_id: "missing-id", label: "No-op" }),
+    });
+
+    assert.equal(checklistUnknownMission.status, 404);
+    const checklistUnknownMissionJson = (await checklistUnknownMission.json()) as { error: string };
+    assert.equal(checklistUnknownMissionJson.error, "mission not found");
   });
 });

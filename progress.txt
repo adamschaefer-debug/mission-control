@@ -52,6 +52,7 @@
 - Domain action transaction pattern: wrap multi-table state transitions in a single SQLite transaction (validate → write event record → mutate aggregate) for atomic mission operations
 - API handler pattern: central `handleApiRequest` with explicit method+path routing, shared JSON/error responders, and consistent `{ error: string }` 400/404 responses for invalid payloads and missing resources
 - DAL guard pattern: validate domain inputs (required text, enum values, FK existence) in repository methods before write operations so errors are deterministic and friendlier than raw SQLite constraint failures
+- API error normalization pattern: map domain/repository exceptions to stable HTTP status + `{ error }` payloads (e.g., `Mission not found:*` => `404 mission not found`) so clients get consistent 4xx contracts
 
 ### story-6: Expose backend HTTP API for missions, logs, checklist, and run action
 - Added `src/api.ts` with a local JSON HTTP API server and route handler (`createApiServer`, `handleApiRequest`)
@@ -129,5 +130,19 @@
   - Mission run history deterministic ordering + missing mission errors
   - Captain log validation for entry + mission references
   - Checklist validation for label, mission FK, and sort order
+- Validation: `npm run build` and `npm test` pass (41/41 tests)
+
+### story MC-02: Complete local HTTP API for mission workflows
+- Expanded API surface in `src/api.ts`:
+  - Added `POST /api/checklist` for checklist creation (mission_id, label, optional sort_order)
+  - Retained/normalized mission CRUD, logs, checklist list/toggle, and run mission endpoints
+- Added consistent API error normalization:
+  - Introduced `ApiHttpError` + repository error mapping (`Mission not found:*` => `404 mission not found`)
+  - Preserved uniform JSON error payload shape `{ error: string }` across validation and not-found cases
+- Extended API endpoint tests in `src/test/api.test.ts`:
+  - mission list filtering (`status`) + deterministic priority ordering assertions
+  - captain log mission-scoped and global retrieval
+  - checklist create/list/toggle flow via HTTP
+  - validation and not-found response shape/status consistency checks
 - Validation: `npm run build` and `npm test` pass (41/41 tests)
 

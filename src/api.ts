@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import {
   createCaptainLog,
+  createChecklistItem,
   createMission,
   getMission,
   listCaptainLogs,
@@ -14,6 +15,16 @@ import {
 
 interface ApiError {
   error: string;
+}
+
+class ApiHttpError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiHttpError";
+  }
 }
 
 function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
@@ -55,6 +66,13 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
+}
+
+function normalizeRepositoryError(error: Error): ApiHttpError {
+  if (error.message.startsWith("Mission not found:")) {
+    return new ApiHttpError(404, "mission not found");
+  }
+  return new ApiHttpError(400, error.message || "Bad request");
 }
 
 function isMissionPriority(value: unknown): value is Mission["priority"] {
@@ -199,6 +217,36 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
       return sendJson(res, 200, { items: listChecklistItems(missionId) });
     }
 
+    if (method === "POST" && path === "/api/checklist") {
+      const body = await readJsonBody(req);
+      const missionId = asString(body.mission_id)?.trim();
+      if (!missionId) {
+        return sendError(res, 400, "mission_id is required");
+      }
+
+      const label = asString(body.label)?.trim();
+      if (!label) {
+        return sendError(res, 400, "label is required");
+      }
+
+      let sortOrder: number | undefined;
+      if (body.sort_order !== undefined) {
+        const rawSortOrder = body.sort_order;
+        if (typeof rawSortOrder !== "number" || !Number.isInteger(rawSortOrder) || rawSortOrder < 0) {
+          return sendError(res, 400, "sort_order must be a non-negative integer");
+        }
+        sortOrder = rawSortOrder;
+      }
+
+      const item = createChecklistItem({
+        mission_id: missionId,
+        label,
+        sort_order: sortOrder,
+      });
+
+      return sendJson(res, 201, { item });
+    }
+
     if (method === "PATCH" && /^\/api\/checklist\/[^/]+\/toggle$/.test(path)) {
       const itemId = decodeURIComponent(path.split("/")[3]);
       const body = await readJsonBody(req);
@@ -216,7 +264,14 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
 
     return sendError(res, 404, "route not found");
   } catch (error) {
-    return sendError(res, 400, error instanceof Error ? error.message : "Bad request");
+    if (error instanceof ApiHttpError) {
+      return sendError(res, error.statusCode, error.message);
+    }
+    if (error instanceof Error) {
+      const normalized = normalizeRepositoryError(error);
+      return sendError(res, normalized.statusCode, normalized.message);
+    }
+    return sendError(res, 400, "Bad request");
   }
 }
 
