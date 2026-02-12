@@ -47,6 +47,16 @@ export interface CaptainLog {
   updated_at: string;
 }
 
+export interface ChecklistItem {
+  id: string;
+  mission_id: string;
+  label: string;
+  is_complete: 0 | 1;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
 let db: Database.Database;
 
 export function initDb(path = ":memory:"): Database.Database {
@@ -276,4 +286,48 @@ export function listCaptainLogs(missionId?: string): CaptainLog[] {
   }
 
   return d.prepare(`SELECT * FROM captain_logs ${orderBy}`).all() as CaptainLog[];
+}
+
+// ── Checklist Items ──
+
+export function createChecklistItem(data: { mission_id: string; label: string; sort_order?: number }): ChecklistItem {
+  const id = uuidv4();
+  const d = getDb();
+
+  let sortOrder = data.sort_order;
+  if (sortOrder === undefined) {
+    const row = d.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM checklist_items WHERE mission_id = ?").get(data.mission_id) as { next: number };
+    sortOrder = row.next;
+  }
+
+  d.prepare(`
+    INSERT INTO checklist_items (id, mission_id, label, sort_order)
+    VALUES (@id, @mission_id, @label, @sort_order)
+  `).run({
+    id,
+    mission_id: data.mission_id,
+    label: data.label,
+    sort_order: sortOrder,
+  });
+
+  return getChecklistItem(id)!;
+}
+
+export function getChecklistItem(id: string): ChecklistItem | undefined {
+  return getDb().prepare("SELECT * FROM checklist_items WHERE id = ?").get(id) as ChecklistItem | undefined;
+}
+
+export function listChecklistItems(missionId: string): ChecklistItem[] {
+  return getDb()
+    .prepare("SELECT * FROM checklist_items WHERE mission_id = ? ORDER BY sort_order ASC, created_at ASC, id ASC")
+    .all(missionId) as ChecklistItem[];
+}
+
+export function toggleChecklistItem(id: string, isComplete: boolean): ChecklistItem | undefined {
+  const d = getDb();
+  const existing = getChecklistItem(id);
+  if (!existing) return undefined;
+
+  d.prepare(`UPDATE checklist_items SET is_complete = ?, updated_at = datetime('now') WHERE id = ?`).run(isComplete ? 1 : 0, id);
+  return getChecklistItem(id);
 }

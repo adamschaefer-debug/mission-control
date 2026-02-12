@@ -17,5 +17,9 @@ export {
   createCaptainLog,
   getCaptainLog,
   listCaptainLogs,
+  createChecklistItem,
+  getChecklistItem,
+  listChecklistItems,
+  toggleChecklistItem,
 } from "./db/index.js";
-export type { Project, Task, Mission, CaptainLog } from "./db/index.js";
+export type { Project, Task, Mission, CaptainLog, ChecklistItem } from "./db/index.js";

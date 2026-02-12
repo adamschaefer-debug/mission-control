@@ -48,6 +48,7 @@
 - Schema evolution pattern: additive `CREATE TABLE/INDEX IF NOT EXISTS` with explicit CHECK constraints and FK rules
 - Deterministic DAL listing pattern: explicit business ordering + stable tie-breaker (`id ASC`) to avoid nondeterministic test/app behavior
 - Reverse-chronological history pattern for activity feeds/logs: `ORDER BY created_at DESC, id DESC` for deterministic ordering when timestamps collide
+- Ordered checklist display pattern: sequence by explicit `sort_order`, then deterministic tie-breakers (`created_at ASC, id ASC`) to keep UI rendering stable
 
 ### story-3: Implement captain log DAL with timestamped history
 - Added `CaptainLog` type and DAL methods in `src/db/index.ts`:
@@ -60,3 +61,16 @@
   - retrieve mission log history in reverse chronological order
   - verify persistence and queryability for mission-linked and global logs
 - Validation: `npm run build` and `npm test` both pass (26/26 tests)
+
+### story-4: Implement checklist DAL with persistent toggle state
+- Added `ChecklistItem` type and DAL methods in `src/db/index.ts`:
+  - `createChecklistItem` (supports optional sort_order; defaults to next mission-local position)
+  - `getChecklistItem`
+  - `listChecklistItems` (stable display ordering via `sort_order ASC, created_at ASC, id ASC`)
+  - `toggleChecklistItem` (persists `is_complete` and updates `updated_at`)
+- Re-exported checklist DAL methods and type from `src/index.ts`
+- Added checklist DAL tests in `src/test/db.test.ts`:
+  - create checklist items with mission-local incremental ordering
+  - toggle completion state and verify persistence through reload
+  - list items in deterministic display order using explicit sort positions
+- Validation: `npm run build` and `npm test` both pass (29/29 tests)

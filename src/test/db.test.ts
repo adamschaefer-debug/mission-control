@@ -19,6 +19,10 @@ import {
   createCaptainLog,
   getCaptainLog,
   listCaptainLogs,
+  createChecklistItem,
+  getChecklistItem,
+  listChecklistItems,
+  toggleChecklistItem,
 } from "../db/index.js";
 
 describe("mission-control DAL", () => {
@@ -197,6 +201,49 @@ describe("mission-control DAL", () => {
 
       const allLogs = listCaptainLogs();
       assert.ok(allLogs.some((entry) => entry.id === log.id));
+    });
+  });
+
+  describe("checklist items", () => {
+    it("creates checklist items with stable incremental ordering", () => {
+      const mission = createMission({ title: "Checklist Mission", priority: "high", status: "planned" });
+      const item1 = createChecklistItem({ mission_id: mission.id, label: "Fuel valves armed" });
+      const item2 = createChecklistItem({ mission_id: mission.id, label: "Telemetry uplink green" });
+
+      assert.equal(item1.sort_order, 0);
+      assert.equal(item2.sort_order, 1);
+      assert.equal(item1.is_complete, 0);
+      assert.equal(item2.is_complete, 0);
+    });
+
+    it("toggles checklist item completion state and persists it", () => {
+      const mission = createMission({ title: "Toggle Mission", priority: "medium", status: "active" });
+      const item = createChecklistItem({ mission_id: mission.id, label: "Ignition sequence armed" });
+
+      const completed = toggleChecklistItem(item.id, true);
+      assert.ok(completed);
+      assert.equal(completed.is_complete, 1);
+
+      const reopened = toggleChecklistItem(item.id, false);
+      assert.ok(reopened);
+      assert.equal(reopened.is_complete, 0);
+
+      const loaded = getChecklistItem(item.id);
+      assert.ok(loaded);
+      assert.equal(loaded.is_complete, 0);
+    });
+
+    it("lists checklist items in stable display order", () => {
+      const mission = createMission({ title: "Ordering Checklist Mission", priority: "low", status: "planned" });
+      const late = createChecklistItem({ mission_id: mission.id, label: "Late by sort", sort_order: 2 });
+      const early = createChecklistItem({ mission_id: mission.id, label: "Early by sort", sort_order: 0 });
+      const middle = createChecklistItem({ mission_id: mission.id, label: "Middle by sort", sort_order: 1 });
+
+      const listed = listChecklistItems(mission.id);
+      assert.deepEqual(
+        listed.map((item) => item.id),
+        [early.id, middle.id, late.id],
+      );
     });
   });
 });
