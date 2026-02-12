@@ -248,3 +248,15 @@
 ## Codebase Patterns
 - Shared mission-selector sync pattern: when multiple panels depend on mission context (logs + checklist + run action), centralize option rehydration from `GET /api/missions` while preserving each panel’s currently selected mission so cross-panel refreshes do not reset user context.
 - Domain-action UX feedback pattern: for command actions that mutate backend state (like run mission), render a persistent human-readable transition summary from the API response (`from_status`, `to_status`, `triggered_at`) while independently refreshing canonical list state.
+
+### story MC-08: End-to-end local usability hardening and regression safety
+- Added full local journey integration coverage in `src/test/journey.test.ts` that exercises mission create/edit, captain log writes, checklist create/toggle, run mission transition, and persisted state verification through both API and DAL reads.
+- Added explicit regression assertions in the same end-to-end test to verify existing projects/tasks workflows still work after mission-control journey operations.
+- Expanded `README.md` with validated local run instructions:
+  - install/build/test commands
+  - local server launch and UI/API URLs
+  - manual end-to-end journey checklist for local verification
+- Validation: `npm run build && npm test` passes (53/53 tests), including end-to-end local usability flow.
+
+## Codebase Patterns
+- End-to-end confidence pattern: pair HTTP-level journey tests with direct DAL persistence assertions in the same test case to validate both user-visible behavior and storage integrity while keeping local test runtime fast.
