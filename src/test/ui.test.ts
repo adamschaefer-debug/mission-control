@@ -62,6 +62,11 @@ function createRefs() {
     logError: new FakeElement(),
     logLoading: new FakeElement(),
     logList: new FakeElement(),
+    runForm: new FakeElement(),
+    runMission: new FakeElement(),
+    runSubmit: new FakeElement(),
+    runError: new FakeElement(),
+    runDetails: new FakeElement(),
     checklistForm: new FakeElement(),
     checklistMission: new FakeElement(),
     checklistLabel: new FakeElement(),
@@ -364,6 +369,98 @@ test("launch checklist panel creates and toggles items with stable ordering", as
   assert.ok(refs.checklistList.innerHTML.indexOf("Fuel valves") < refs.checklistList.innerHTML.indexOf("Comms check"));
   assert.ok(refs.checklistList.innerHTML.indexOf("Comms check") < refs.checklistList.innerHTML.indexOf("Seal hatch"));
   assert.match(refs.checklistList.innerHTML, /Mark Incomplete/);
+});
+
+test("run mission panel posts run action, updates status, and shows transition details", async () => {
+  const refs = createRefs();
+  refs.runMission.value = "m1";
+
+  const calls: Array<{ path: string; method: string }> = [];
+
+  const { createMissionBoardApp } = await loadAppModule();
+  const app = createMissionBoardApp({
+    refs,
+    fetchImpl: async (requestPath: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ path: requestPath, method });
+
+      if (requestPath === "/api/missions") {
+        return {
+          ok: true,
+          json: async () => ({
+            missions: [{ id: "m1", title: "Alpha", description: null, priority: "high", status: method === "GET" && calls.some((call) => call.path === "/api/missions/m1/run") ? "active" : "planned" }],
+          }),
+        };
+      }
+
+      if (requestPath === "/api/missions/m1/run" && method === "POST") {
+        return {
+          ok: true,
+          json: async () => ({
+            mission: { id: "m1", title: "Alpha", status: "active", updated_at: "2026-02-11T22:32:00.000Z" },
+            run: { id: "r1", mission_id: "m1", from_status: "planned", to_status: "active", triggered_at: "2026-02-11T22:32:00.000Z" },
+          }),
+        };
+      }
+
+      if (requestPath.startsWith("/api/logs")) {
+        return { ok: true, json: async () => ({ logs: [] }) };
+      }
+
+      if (requestPath.startsWith("/api/checklist")) {
+        return { ok: true, json: async () => ({ checklist: [] }) };
+      }
+
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+
+  await app.start();
+  await app.saveRunMission();
+
+  assert.ok(calls.some((call) => call.path === "/api/missions/m1/run" && call.method === "POST"));
+  assert.match(refs.runDetails.textContent, /Transition: planned → active/);
+  assert.match(refs.status.textContent, /Mission run recorded/);
+  assert.match(refs.list.innerHTML, /active/);
+});
+
+test("run mission panel shows validation and API errors without disrupting checklist", async () => {
+  const refs = createRefs();
+
+  const { createMissionBoardApp } = await loadAppModule();
+  const app = createMissionBoardApp({
+    refs,
+    fetchImpl: async (requestPath: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (requestPath === "/api/missions") {
+        return {
+          ok: true,
+          json: async () => ({ missions: [{ id: "m1", title: "Alpha", description: null, priority: "high", status: "planned" }] }),
+        };
+      }
+      if (requestPath === "/api/missions/m1/run" && method === "POST") {
+        return { ok: false, status: 400, json: async () => ({ error: "mission cannot run" }) };
+      }
+      if (requestPath.startsWith("/api/logs")) {
+        return { ok: true, json: async () => ({ logs: [] }) };
+      }
+      if (requestPath.startsWith("/api/checklist")) {
+        return { ok: true, json: async () => ({ checklist: [] }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+
+  await app.start();
+
+  await app.saveRunMission();
+  assert.match(refs.runError.textContent, /Select a mission/);
+
+  refs.runMission.value = "m1";
+  await app.saveRunMission();
+  assert.match(refs.runError.textContent, /mission cannot run/);
+  assert.match(refs.status.textContent, /Mission run failed/);
+  assert.match(refs.checklistList.innerHTML, /Select a mission to view its launch checklist/);
 });
 
 test("launch checklist panel validates required fields and surfaces API errors", async () => {

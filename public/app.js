@@ -108,6 +108,18 @@ function renderChecklistItems(items) {
     .join("\n");
 }
 
+function renderRunDetails(runResult) {
+  if (!runResult) {
+    return "No mission run executed yet.";
+  }
+
+  const fromStatus = runResult.run?.from_status ?? "unknown";
+  const toStatus = runResult.run?.to_status ?? runResult.mission?.status ?? "unknown";
+  const triggeredAt = formatTimestamp(runResult.run?.triggered_at ?? runResult.mission?.updated_at);
+
+  return `Transition: ${fromStatus} → ${toStatus} at ${triggeredAt}`;
+}
+
 function readMissionForm(refs) {
   return {
     id: refs.missionId.value.trim() || null,
@@ -148,7 +160,7 @@ function syncMissionOptions(selectElement, missions, selectedMissionId, allLabel
 }
 
 export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
-  const state = { missions: [], logs: [], checklist: [] };
+  const state = { missions: [], logs: [], checklist: [], lastRunResult: null };
 
   async function refreshLogs() {
     refs.logLoading.hidden = false;
@@ -200,11 +212,13 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
 
     try {
       const selectedLogMissionId = refs.logMission.value.trim() || "";
+      const selectedRunMissionId = refs.runMission.value.trim() || "";
       const selectedChecklistMissionId = refs.checklistMission.value.trim() || "";
       const payload = await requestJson(fetchImpl, "/api/missions");
       state.missions = payload.missions || [];
       refs.list.innerHTML = renderMissionList(state.missions);
       syncMissionOptions(refs.logMission, state.missions, selectedLogMissionId, "All missions");
+      syncMissionOptions(refs.runMission, state.missions, selectedRunMissionId, "Select mission");
       syncMissionOptions(refs.checklistMission, state.missions, selectedChecklistMissionId, "Select mission");
       refs.status.textContent = `Loaded ${state.missions.length} mission${state.missions.length === 1 ? "" : "s"}.`;
     } catch (error) {
@@ -317,6 +331,34 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
     }
   }
 
+  async function saveRunMission() {
+    const missionId = refs.runMission.value.trim();
+    setMessage(refs.runError, "");
+
+    if (!missionId) {
+      setMessage(refs.runError, "Select a mission before running it.");
+      return;
+    }
+
+    refs.runSubmit.disabled = true;
+
+    try {
+      const payload = await requestJson(fetchImpl, `/api/missions/${encodeURIComponent(missionId)}/run`, {
+        method: "POST",
+      });
+
+      state.lastRunResult = payload;
+      refs.runDetails.textContent = renderRunDetails(state.lastRunResult);
+      await refreshMissions();
+      refs.status.textContent = "Mission run recorded.";
+    } catch (error) {
+      setMessage(refs.runError, error.message || "Failed to run mission.");
+      refs.status.textContent = "Mission run failed.";
+    } finally {
+      refs.runSubmit.disabled = false;
+    }
+  }
+
   async function saveChecklistItem() {
     const missionId = refs.checklistMission.value.trim();
     const label = refs.checklistLabel.value.trim();
@@ -404,6 +446,11 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
       void refreshLogs();
     });
 
+    refs.runForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveRunMission();
+    });
+
     refs.checklistForm.addEventListener("submit", (event) => {
       event.preventDefault();
       void saveChecklistItem();
@@ -437,6 +484,7 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
   return {
     start: async () => {
       resetMissionForm(refs);
+      refs.runDetails.textContent = renderRunDetails(state.lastRunResult);
       bind();
       await refreshMissions();
       await refreshLogs();
@@ -447,6 +495,7 @@ export function createMissionBoardApp({ refs, fetchImpl = fetch }) {
     refreshChecklist,
     saveMission,
     saveCaptainLog,
+    saveRunMission,
     saveChecklistItem,
     toggleChecklistItem,
     editMission,
@@ -477,6 +526,11 @@ function domRefs(doc) {
     logError: doc.querySelector("#log-error"),
     logLoading: doc.querySelector("#log-loading"),
     logList: doc.querySelector("#log-list"),
+    runForm: doc.querySelector("#run-form"),
+    runMission: doc.querySelector("#run-mission"),
+    runSubmit: doc.querySelector("#run-submit"),
+    runError: doc.querySelector("#run-error"),
+    runDetails: doc.querySelector("#run-details"),
     checklistForm: doc.querySelector("#checklist-form"),
     checklistMission: doc.querySelector("#checklist-mission"),
     checklistLabel: doc.querySelector("#checklist-label"),
@@ -515,6 +569,11 @@ function bootstrapInBrowser() {
     refs.logError,
     refs.logLoading,
     refs.logList,
+    refs.runForm,
+    refs.runMission,
+    refs.runSubmit,
+    refs.runError,
+    refs.runDetails,
     refs.checklistForm,
     refs.checklistMission,
     refs.checklistLabel,
@@ -551,6 +610,11 @@ function bootstrapInBrowser() {
       logError: refs.logError,
       logLoading: refs.logLoading,
       logList: refs.logList,
+      runForm: refs.runForm,
+      runMission: refs.runMission,
+      runSubmit: refs.runSubmit,
+      runError: refs.runError,
+      runDetails: refs.runDetails,
       checklistForm: refs.checklistForm,
       checklistMission: refs.checklistMission,
       checklistLabel: refs.checklistLabel,

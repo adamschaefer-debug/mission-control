@@ -92,6 +92,25 @@
       </section>
 
       <section class="panel">
+        <h2>Run Mission</h2>
+        <form id="run-form" class="mission-form">
+          <label>
+            <span>Mission</span>
+            <select id="run-mission" name="mission">
+              <option value="">Select mission</option>
+            </select>
+          </label>
+
+          <div class="mission-form__actions">
+            <button id="run-submit" type="submit">Run Mission</button>
+          </div>
+          <p id="run-error" class="error" role="alert" hidden></p>
+        </form>
+
+        <p id="run-details" aria-live="polite">No mission run executed yet.</p>
+      </section>
+
+      <section class="panel">
         <h2>Launch Checklist</h2>
         <form id="checklist-form" class="mission-form">
           <label>

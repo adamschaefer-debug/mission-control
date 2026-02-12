@@ -230,3 +230,21 @@
   - stable ordering assertions across refreshes
   - validation and API error surfacing for checklist panel interactions
 - Validation: `npm run build` and `npm test` pass (50/50 tests)
+
+### story MC-07: Implement Run Mission UI action and run feedback
+- Added a dedicated Run Mission panel in `public/index.html` with mission selector, run trigger button, error surface, and run feedback detail line.
+- Extended `public/app.js` to wire run workflow end-to-end:
+  - synced run mission selector from shared mission list state
+  - `POST /api/missions/:id/run` trigger via `saveRunMission`
+  - mission list refresh after run so returned backend status transition is reflected in UI
+  - persistent run feedback summary showing `from_status -> to_status` and latest run timestamp
+  - visible validation + API error handling that does not disrupt other deck panels
+- Added UI tests in `src/test/ui.test.ts` for:
+  - run mission API wiring and post-run status transition rendering
+  - run feedback timestamp/transition display assertions
+  - non-disruptive validation and API error handling behavior
+- Validation: `npm run build` and `npm test` pass (52/52 tests)
+
+## Codebase Patterns
+- Shared mission-selector sync pattern: when multiple panels depend on mission context (logs + checklist + run action), centralize option rehydration from `GET /api/missions` while preserving each panel’s currently selected mission so cross-panel refreshes do not reset user context.
+- Domain-action UX feedback pattern: for command actions that mutate backend state (like run mission), render a persistent human-readable transition summary from the API response (`from_status`, `to_status`, `triggered_at`) while independently refreshing canonical list state.
